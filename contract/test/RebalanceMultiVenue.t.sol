@@ -2,11 +2,11 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
-import "../src/AdaptiveLPVault.sol";
+import "../src/vault/AdaptiveLPVault.sol";
 import "../src/adapters/UniswapV2Adapter.sol";
 import "../src/adapters/UniswapV3Adapter.sol";
-import "../src/valuators/V2FairValueValuator.sol";
-  import "../src/valuators/V3TwapPositionValuator.sol";
+import "../src/risk/V2Valuator.sol";
+  import "../src/risk/V3Valuator.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockPriceOracle.sol";
 import "./mocks/MockUniswapV2Pair.sol";
@@ -23,7 +23,7 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
     MockERC20 public token1;
     AdaptiveLPVault public vault;
     MockPriceOracle public oracle;
-    
+
     MockUniswapV2Pair public pairV2;
     MockUniswapV2Router public routerV2;
     UniswapV2Adapter public adapterV2;
@@ -46,8 +46,8 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
         token1 = new MockERC20("token1", "T1", decimals1);
 
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
 
@@ -71,7 +71,7 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
         poolV3.setSlot0FromTick(0);
         positionManagerV3 = new MockNonfungiblePositionManager();
         adapterV3 = new UniswapV3Adapter(
-            address(vault), 
+            address(vault),
             address(token0),
             address(token1),
             address(positionManagerV3),
@@ -83,8 +83,8 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
         vault.setVenue(V2_VENUE_ID, address(adapterV2), V2_LABEL, true);
         vault.setVenue(V3_LOW_VENUE_ID, address(adapterV3), V3_LOW_LABEL, true);
 
-        V2FairValueValuator v2Valuator = new V2FairValueValuator(address(adapterV2));
-        V3TwapPositionValuator v3Valuator = new V3TwapPositionValuator(address(adapterV3), 1800);
+        V2Valuator v2Valuator = new V2Valuator(address(adapterV2));
+        V3Valuator v3Valuator = new V3Valuator(address(adapterV3), 1800);
         vault.setVenueValuator(V2_VENUE_ID, address(v2Valuator));
         vault.setVenueValuator(V3_LOW_VENUE_ID, address(v3Valuator));
     }
@@ -101,11 +101,11 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
 
         routerV2.setNextAddLiquidityResult(v2Amount0, v2Amount1, v2Liquidity);
 
-        uint128 v3Liquidity = _primeV3Mint(token0, token1, poolV3, positionManagerV3, 
+        uint128 v3Liquidity = _primeV3Mint(token0, token1, poolV3, positionManagerV3,
                                 tickLower, tickUpper, v3Amount0, v3Amount1);
 
         RebalanceTypes.RebalanceTarget[] memory targets = _buildTwoTargets(
-            V2_VENUE_ID, v2Amount0, v2Amount1, "", 
+            V2_VENUE_ID, v2Amount0, v2Amount1, "",
             V3_LOW_VENUE_ID, v3Amount0, v3Amount1, _defaultV3Params(tickLower, tickUpper)
         );
 
@@ -232,7 +232,7 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
             tickUpper
         );
 
-        V3TwapPositionValuator valuatorV3Mid = new V3TwapPositionValuator(address(adapterV3Mid), 1800);
+        V3Valuator valuatorV3Mid = new V3Valuator(address(adapterV3Mid), 1800);
         vault.setVenue(V3_MID_VENUE_ID, address(adapterV3Mid), V3_MID_LABEL, true);
         vault.setVenueValuator(V3_MID_VENUE_ID, address(valuatorV3Mid));
 
@@ -289,11 +289,11 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
 
         routerV2.setNextAddLiquidityResult(v2Amount0, v2Amount1, v2Liquidity);
 
-        uint128 v3Liquidity = _primeV3Mint(token0, token1, poolV3, positionManagerV3, 
+        uint128 v3Liquidity = _primeV3Mint(token0, token1, poolV3, positionManagerV3,
                                 tickLower, tickUpper, v3Amount0, v3Amount1);
 
         RebalanceTypes.RebalanceTarget[] memory deployTargets = _buildTwoTargets(
-            V2_VENUE_ID, v2Amount0, v2Amount1, "", 
+            V2_VENUE_ID, v2Amount0, v2Amount1, "",
             V3_LOW_VENUE_ID, v3Amount0, v3Amount1, _defaultV3Params(tickLower, tickUpper)
         );
 
@@ -329,7 +329,7 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
         _mintAndDeposit(token0, token1, vault, alice, 10 ether, 20e6);
 
         RebalanceTypes.RebalanceTarget[] memory targets = _buildTwoTargets(
-            V2_VENUE_ID, 6 ether, 12e6, "", 
+            V2_VENUE_ID, 6 ether, 12e6, "",
             V2_VENUE_ID, 4 ether, 8e6, ""
         );
 
@@ -358,7 +358,7 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
 
     function test_Rebalance_RevertsWhenPlanExceedsIdleBalances() public {
         _mintAndDeposit(token0, token1, vault, alice, 1 ether, 2e6);
-        
+
         RebalanceTypes.RebalanceTarget[] memory targets = _buildSingleTarget(V2_VENUE_ID, 6 ether, 12e6, "");
 
         vm.expectRevert(AdaptiveLPVault.InsufficientBalances.selector);

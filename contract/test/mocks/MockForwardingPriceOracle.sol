@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "../../src/interfaces/IPriceOracle.sol";
+import {IPriceOracle} from "../../src/interfaces/ICoreInterfaces.sol";
 
 /// @notice Test-only reference oracle that mirrors another price oracle.
 contract MockForwardingPriceOracle is IPriceOracle {

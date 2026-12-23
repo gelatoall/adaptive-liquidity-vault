@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "../../src/interfaces/IPriceOracle.sol";
+import {IPriceOracle} from "../../src/interfaces/ICoreInterfaces.sol";
 
 /// @title MockPriceOracle
 /// @notice Test-only price oracle with manually configurable token prices.
 contract MockPriceOracle is IPriceOracle {
-	uint256 public price0;
-	uint256 public price1;
+    uint256 public price0;
+    uint256 public price1;
 
     /// @notice Timestamp when the mock prices were last updated.
     uint256 public override lastUpdatedAt;

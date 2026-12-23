@@ -3,9 +3,8 @@ pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
 
-import "../src/oracles/V3TwapVolatilityOracle.sol";
-import "../src/libraries/v3/TickMath.sol";
-import "../src/libraries/v3/FullMath.sol";
+import {V3TwapVolatilityOracle} from "../src/oracles/VolatilityOracle.sol";
+import "../src/libraries/UniswapV3Math.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockUniswapV3Pool.sol";
 
@@ -46,7 +45,7 @@ contract V3TwapVolatilityOracleTest is Test {
         uint256 price = oracle.getSpotPrice();
         assertEq(price, _priceFromTick(currentTick));
     }
-    
+
     function test_GetVolatilityBps_ReturnsDeviationBetweenSpotAndTwap() public {
         int24 twapTick = 0;
         int24 currentTick = 100;

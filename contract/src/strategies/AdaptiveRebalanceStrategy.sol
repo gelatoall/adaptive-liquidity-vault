@@ -3,16 +3,15 @@ pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/access/Ownable2Step.sol";
-import "../AdaptiveLPVault.sol";
-import "../interfaces/IRebalanceStrategy.sol";
-import "../interfaces/IVolatilityOracle.sol";
-import "../interfaces/ISlippageController.sol";
+import "../vault/AdaptiveLPVault.sol";
+import {IRebalanceStrategy, IVolatilityOracle, ISlippageController} from "../interfaces/ICoreInterfaces.sol";
+import {RebalanceTypes} from "../libraries/RebalanceTypes.sol";
 import "../interfaces/IVenueAdapter.sol";
 import "../adapters/UniswapV3Adapter.sol";
-import "./V3TickCalculations.sol";
+import "./V3RangeCalculator.sol";
 
 /// @notice Builds total-underlying allocations from configured volatility buckets.
-contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
+contract AdaptiveRebalanceStrategy is IRebalanceStrategy, Ownable2Step {
     /// @notice Supported volatility ranges.
     enum Bucket {
         LOW,
@@ -37,9 +36,9 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
 
     /// @notice Venue allocations configured for each bucket.
     mapping(Bucket => RebalanceTypes.TargetConfig[]) public bucketTargets;
-    
+
     /// @notice Optional dynamic V3 tick calculator per venue.
-    mapping(uint256 => V3TickCalculations) public v3TickCalculations;
+    mapping(uint256 => V3RangeCalculator) public v3TickCalculations;
 
     /// @notice Optional slippage inputs used by the controller for each venue id.
     mapping(uint256 => ISlippageController.SlippageParams) public venueSlippageParams;
@@ -58,7 +57,7 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
 
     /// @notice Emitted when a venue's slippage inputs are configured.
     event SetVenueSlippageParams(uint256 indexed venueId, uint256 maxSlippageBps, uint32 twapWindow);
-    
+
     error ZeroAddress();
     error ZeroWeight();
     error InvalidThresholds();
@@ -77,8 +76,8 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
     // ============================================
     /// @notice Initializes the volatility oracle and bucket thresholds.
     constructor(
-        address _volatilityOracle, 
-        uint256 lowThresholdBps, 
+        address _volatilityOracle,
+        uint256 lowThresholdBps,
         uint256 highThresholdBps
     ) Ownable(msg.sender) {
         if (_volatilityOracle == address(0)) revert ZeroAddress();
@@ -95,7 +94,7 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
     ///      vault's deployable weight after its idle buffer; a fully allocated plan assigns dust
     ///      to the last target.
     function buildTargets(
-        address vault, 
+        address vault,
         bytes calldata
     ) external view returns (RebalanceTypes.RebalanceTarget[] memory targets) {
         if (vault == address(0)) revert ZeroAddress();
@@ -116,7 +115,7 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
         }
 
         targets = new RebalanceTypes.RebalanceTarget[](length);
-        
+
         (uint256 total0, uint256 total1) = targetVault.getTotalUnderlying();
 
         uint256 used0;
@@ -136,7 +135,7 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
                 used0 += amount0;
                 used1 += amount1;
             }
-            
+
             targets[i] = RebalanceTypes.RebalanceTarget({
                 venueId: configs[i].venueId,
                 amount0: amount0,
@@ -207,14 +206,14 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
         for(uint256 i = 0; i < length; i++) {
             bucketTargets[bucket].push(configs[i]);
         }
-        
+
         emit SetBucketTargets(bucket, length);
     }
 
     /// @notice Sets the dynamic V3 tick calculator for a venue.
     function setV3TickCalculations(uint256 venueId, address calculator) external onlyOwner {
         if (calculator == address(0)) revert ZeroAddress();
-        v3TickCalculations[venueId] = V3TickCalculations(calculator);
+        v3TickCalculations[venueId] = V3RangeCalculator(calculator);
 
         emit SetV3TickCalculations(venueId, calculator);
     }
@@ -229,13 +228,13 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
 
     /// @notice Sets slippage inputs for a venue used when the slippage controller is enabled.
     function setVenueSlippageParams(
-        uint256 venueId, 
+        uint256 venueId,
         ISlippageController.SlippageParams calldata params
     ) external onlyOwner {
         if (params.maxSlippageBps > RebalanceTypes.BPS) revert InvalidBps();
         if (params.twapWindow == 0) revert InvalidTwapWindow();
         venueSlippageParams[venueId] = params;
-        
+
         emit SetVenueSlippageParams(venueId, params.maxSlippageBps, params.twapWindow);
     }
 
@@ -253,12 +252,12 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
     /// @notice Returns static params or generated dynamic V3 tick and slippage params for a target config.
     function _buildTargetParams(
         AdaptiveLPVault targetVault,
-        RebalanceTypes.TargetConfig memory config, 
+        RebalanceTypes.TargetConfig memory config,
         uint256 volatilityBps,
         uint256 amount0,
         uint256 amount1
     ) internal view returns (bytes memory) {
-        V3TickCalculations calculator = v3TickCalculations[config.venueId];
+        V3RangeCalculator calculator = v3TickCalculations[config.venueId];
         if (address(calculator) == address(0)) {
             return config.params;
         }
@@ -278,8 +277,8 @@ contract VolatilityBucketStrategy is IRebalanceStrategy, Ownable2Step {
     /// @dev Returns zero minimums when no slippage controller is configured.
     function _calculateMinAmounts(
         AdaptiveLPVault targetVault,
-        uint256 venueId, 
-        uint256 amount0, 
+        uint256 venueId,
+        uint256 amount0,
         uint256 amount1
     ) internal view returns (uint256, uint256) {
         if (address(slippageController) == address(0)) {

@@ -3,8 +3,8 @@ pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
 import "../mocks/MockERC20.sol";
-import "../../src/AdaptiveLPVault.sol";
-import "../../src/interfaces/IPriceOracle.sol";
+import "../../src/vault/AdaptiveLPVault.sol";
+import {IPriceOracle} from "../../src/interfaces/ICoreInterfaces.sol";
 import "../mocks/MockForwardingPriceOracle.sol";
 
 abstract contract VaultTestHelper is Test {
@@ -24,8 +24,8 @@ abstract contract VaultTestHelper is Test {
         MockERC20 token0,
         MockERC20 token1,
         AdaptiveLPVault vault,
-        address user, 
-        uint256 amount0, 
+        address user,
+        uint256 amount0,
         uint256 amount1
     ) internal returns (uint256 shares){
         token0.mint(user, amount0);
@@ -49,9 +49,9 @@ abstract contract VaultTestHelper is Test {
         MockERC20 token0,
         MockERC20 token1,
         AdaptiveLPVault vault,
-        address sender, 
+        address sender,
         address receiver,
-        uint256 amount0, 
+        uint256 amount0,
         uint256 amount1
     ) internal returns (uint256 shares){
         token0.mint(sender, amount0);

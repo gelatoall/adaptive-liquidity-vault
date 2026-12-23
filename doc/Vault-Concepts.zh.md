@@ -150,8 +150,8 @@
 - 两个价格必须使用同一个 base；当前实现统一使用 vault `token0`，所以 `totalAssets()` 的返回值也以 token0 计价。
 
 当前 venue 估值方式：
-- V2 使用 `V2FairValueValuator`：先用 oracle 价格分别估算两侧 reserves 的价值，再用 `2 * sqrt(reserveValue0 * reserveValue1)` 的公平 LP 价值模型，最后乘以 adapter 持有的 LP 份额。这样不会直接信任可在单笔交易中改变的 reserve ratio。
-- V3 使用 `V3TwapPositionValuator`：通过 pool `observe(...)` 得到 TWAP tick，用该 tick 计算区间本金，再加上 position manager 已记录的 `tokensOwed0/1`，最后按 vault token 顺序和统一价格估值。
+- V2 使用 `V2Valuator`：先用 oracle 价格分别估算两侧 reserves 的价值，再用 `2 * sqrt(reserveValue0 * reserveValue1)` 的公平 LP 价值模型，最后乘以 adapter 持有的 LP 份额。这样不会直接信任可在单笔交易中改变的 reserve ratio。
+- V3 使用 `V3Valuator`：通过 pool `observe(...)` 得到 TWAP tick，用该 tick 计算区间本金，再加上 position manager 已记录的 `tokensOwed0/1`，最后按 vault token 顺序和统一价格估值。
 
 ### `getTotalUnderlying()` 与 `totalAssets()` 的区别
 - `getTotalUnderlying()` 仍汇总 idle 数量和 `adapter.getPositionValue()` 返回的 token 数量，主要供策略构建 target 和链下观察使用。
@@ -248,7 +248,7 @@
 - 进入 `PROCESSING` 时，Manager snapshot 当前 `totalSupply`、请求按比例对应的 idle token，以及每个 active venue 应撤出的 liquidity。同步 `redeem`、deposit、部署、rebalance 和 fee 操作会被阻止，以保持该 snapshot 有效。
 - owner 或 keeper 调用 `fundActiveRedeemRequest(venueId, params)`，按 snapshot 从一个 venue 为请求 funding。每个 venue 是独立交易；失败不会回滚已经成功 funding 的其它 venue。
 - 所有 snapshotted venue 都完成 funding 后，任何地址都可以调用 `processNextRedeemRequest()`；Manager 调用 Vault 的 `settleQueuedRedeem(...)`，把请求实际累计的 token 数量发送给记录的 `receiver`，而不是处理交易的 caller。
-- 异步路径不接受用户级 `minAmount0Out/minAmount1Out`。逐 venue 的执行保护由 owner/keeper 提供的 adapter params 承担，例如 V2/V3 的 minimum amounts 和 deadline。当前合约不会强制这些 params 必须由 `TwapSlippageController` 生成。
+- 异步路径不接受用户级 `minAmount0Out/minAmount1Out`。逐 venue 的执行保护由 owner/keeper 提供的 adapter params 承担，例如 V2/V3 的 minimum amounts 和 deadline。当前合约不会强制这些 params 必须由 `SlippageController` 生成。
 - `PENDING` 请求可以由 request owner 取消；超过 deadline 后，尚未 funding 的 `PENDING` 或 `PROCESSING` 请求可被 permissionless expire 并退回 shares。任何 venue 已成功 funding 后，该请求必须完成 funding 并按实际累计金额结算，不能取消或 expire。
 - `deactivateRedeemRequest()` 是 owner 的恢复操作：它只适用于尚未 funding 的 active 请求，将请求退回 `PENDING`，但不会取消请求或退回 shares。
 
@@ -260,14 +260,14 @@
 - active 异步请求会优先于 `emergencyExit`，因为 emergency withdrawal 会破坏该请求的 liquidity snapshot。已部分 funding 请求的紧急取消和损失分配属于后续的 emergency-redemption policy，不在当前实现范围内。
 
 ### 两步所有权转移
-- `AdaptiveLPVault`、两个 strategy 和 `TwapSlippageController` 都继承 OpenZeppelin `Ownable2Step`。
+- `AdaptiveLPVault`、两个 strategy 和 `SlippageController` 都继承 OpenZeppelin `Ownable2Step`。
 - 当前 owner 调用 `transferOwnership(newOwner)` 时，只会设置 `pendingOwner`，不会立即交出权限。
 - `pendingOwner` 必须主动调用 `acceptOwnership()`，所有权才会正式转移。
 - 接管完成后，原 owner 会失去所有 `onlyOwner` 权限。
 - 两步转移可以防止把所有权误转给错误地址或无法调用合约的地址；它本身不会延迟当前 owner 发起的管理操作。
 
 ### Timelock 治理交接
-- Vault 不在状态中保存 timelock 地址，也不需要新增 `onlyTimelock` modifier。生产部署时，把 `AdaptiveLPVault`、两个 strategy 和 `TwapSlippageController` 的 `owner` 交接给 OpenZeppelin `TimelockController` 即可。
+- Vault 不在状态中保存 timelock 地址，也不需要新增 `onlyTimelock` modifier。生产部署时，把 `AdaptiveLPVault`、两个 strategy 和 `SlippageController` 的 `owner` 交接给 OpenZeppelin `TimelockController` 即可。
 - 原有的 `onlyOwner` 会要求 `msg.sender == owner`。owner 变成 Timelock 后，敏感配置和资金管理调用只能从 `TimelockController.execute(...)` 发出，因此必须先排队并等待最短延迟。
 - 推荐的角色配置：治理 Safe/multisig 拥有 proposer 与 canceller 权限；executor 配置为 `address(0)`，表示任何人都可以执行已经排队且已到期的操作。
 - `address(0)` executor 不能创建、修改或加速提案；它只能执行 Safe 已排队、延迟已结束、且 calldata 完全一致的操作。
@@ -1358,7 +1358,7 @@ uint256 volatilityBps = volatilityOracle.getVolatilityBps();
   4. 调用 vault 的 `getTotalUnderlying()`
   5. 按权重拆分 vault 当前 total underlying
   6. 把 rounding dust 分给最后一个 target
-  7. 如果某个 target venue 配置了 `V3TickCalculations`，则动态生成该 V3 target 的 `LiquidityParams`
+  7. 如果某个 target venue 配置了 `V3RangeCalculator`，则动态生成该 V3 target 的 `LiquidityParams`
 - `rebalanceWithStrategy(data, withdrawalParams)` 仍然会把 `data` 透传给 strategy，但当前 `VolatilityBucketStrategy` 不使用这个参数。
 - 它不再是 idle-only：
   - 会通过 `getTotalUnderlying()` 读取 idle + deployed amounts
@@ -1370,13 +1370,13 @@ uint256 volatilityBps = volatilityOracle.getVolatilityBps();
   - 调 `calculator.calculateTickRange(volatilityBps)`
   - 把返回的 `tickLower/tickUpper` 编码进 `UniswapV3Adapter.LiquidityParams`
   - 使用 `deadline = block.timestamp`
-  - 如果配置了 `TwapSlippageController` 和该 venue 的 slippage params，则动态计算 `amount0Min/amount1Min`
+  - 如果配置了 `SlippageController` 和该 venue 的 slippage params，则动态计算 `amount0Min/amount1Min`
   - 如果没有配置 slippage controller，则保持兼容默认值 `amount0Min = 0`、`amount1Min = 0`
   - 如果已经配置 controller，但动态 V3 target 缺少对应的 venue slippage params，则 revert
 - 这表示 V3 动态 range 和 V3 add-liquidity 的 TWAP slippage min amount 都已经接入 strategy 层。
 
-### 当前 TwapSlippageController
-- 当前已经实现了 [TwapSlippageController.sol](../contract/src/slippage/TwapSlippageController.sol)。
+### 当前 SlippageController
+- 当前已经实现了 [SlippageController.sol](../contract/src/risk/SlippageController.sol)。
 - 它实现 `ISlippageController`，作用是给 strategy 生成 V3 add-liquidity 的最低可接受 token 数量。
 - 它不是一个 venue adapter，不直接移动资产。
 - 它的职责是：
@@ -1672,7 +1672,7 @@ totalAssetsAfter >= totalAssetsBefore * (10_000 - maxRebalanceValueLossBps) / 10
 - 所以计算出来的 raw tick range 必须 round 到合法 spacing 后才能传给 V3 position manager。
 
 #### tickRange
-- 在 `V3TickCalculations` 里，`tickRange` 表示围绕当前 tick 左右展开的 raw 宽度。
+- 在 `V3RangeCalculator` 里，`tickRange` 表示围绕当前 tick 左右展开的 raw 宽度。
 - 当前实现把 volatility 映射成三个宽度：
   - 低波动：`200`
   - 中波动：`500`
@@ -1784,10 +1784,10 @@ tick range 有两个基本约束：
 - `tickLower/tickUpper` 必须对齐 pool 的 `tickSpacing()`
 
 这一步让 adapter 具备“执行动态 range”的能力。adapter 仍然只负责执行和校验，不负责根据市场状态做策略判断。
-根据 volatility/current tick 自动计算 range 的逻辑放在独立的 `V3TickCalculations` 里；后续 strategy/rebalance 层可以调用它生成传给 adapter 的 `LiquidityParams.tickLower/tickUpper`。
+根据 volatility/current tick 自动计算 range 的逻辑放在独立的 `V3RangeCalculator` 里；后续 strategy/rebalance 层可以调用它生成传给 adapter 的 `LiquidityParams.tickLower/tickUpper`。
 
-### V3TickCalculations
-`V3TickCalculations` 是 V3 tick range 的独立计算模块。
+### V3RangeCalculator
+`V3RangeCalculator` 是 V3 tick range 的独立计算模块。
 
 算法逻辑是：
 1. 从 `v3Pool.slot0()` 读取当前 active tick，作为本次 range 的中心参考点。
@@ -1813,11 +1813,11 @@ tick range 有两个基本约束：
 例如 spacing 为 `60` 时，raw lower `-1` 应该变成 `-60`，raw upper `1` 应该变成 `60`。
 这样最终 range 才能完整覆盖 raw target range。
 
-当前 `VolatilityBucketStrategy` 可以按 `venueId` 配置 `V3TickCalculations`。
+当前 `VolatilityBucketStrategy` 可以按 `venueId` 配置 `V3RangeCalculator`。
 当 strategy 生成 rebalance target 时，如果某个 V3 venue 配置了 calculator，它会自动调用 `calculateTickRange(volatilityBps)`，再把结果编码进 `UniswapV3Adapter.LiquidityParams.tickLower/tickUpper`。
 
 这一步已经把“动态 tick range 计算”从独立模块接到了 strategy 层。
-当前 strategy 还可以接入 `TwapSlippageController`，在生成 V3 add-liquidity params 时同时填入 TWAP 校验后的 `amount0Min/amount1Min`。
+当前 strategy 还可以接入 `SlippageController`，在生成 V3 add-liquidity params 时同时填入 TWAP 校验后的 `amount0Min/amount1Min`。
 
 ### addLiquidity 最小流程
 - `addLiquidity()` 负责把 vault 的 idle token 部署进 V3 position。
@@ -1905,7 +1905,7 @@ tick range 有两个基本约束：
 
 重要限制：
 - adapter 的 `getPositionValue()` 是“position-manager-tracked 值 + spot tick 下的当前本金”，用于数量观察和策略输入。
-- vault 的 `totalAssets()` 不直接使用这个 spot 口径，而是通过 `V3TwapPositionValuator` 使用 TWAP tick 计算本金。
+- vault 的 `totalAssets()` 不直接使用这个 spot 口径，而是通过 `V3Valuator` 使用 TWAP tick 计算本金。
 - 它不会重建尚未写入 `tokensOwed0/1` 的最新 fee growth，所以不是完整会计意义上的精确净值。
 - 如果后面要做审计级净值，需要再补 V3 fee growth accounting。
 
@@ -2022,7 +2022,7 @@ tick range 有两个基本约束：
   - `setVenue()` 正确接入 V3 adapter
   - `deposit -> partial deploy -> redeem` 可以通过 idle buffer 支付，而不撤出 active V3 仓位
   - 同步 redeem 前后 V3 position、`tokenId` 和 liquidity 保持不变
-  - `totalAssets()` 会通过该 venue 配置的 `V3TwapPositionValuator` 计算 V3 position 价值
+  - `totalAssets()` 会通过该 venue 配置的 `V3Valuator` 计算 V3 position 价值
   - 只有 withdrawal、rebalance 或 emergency exit 等管理路径会减少或清理 position
   - strategy-driven rebalance 可以把 idle 资金部署进 V3，并验证 dynamic tick / slippage params 被传到 V3 mint
   - strategy-driven rebalance 可以从 V3 撤出，并验证 withdrawal params 被传到 V3 decrease liquidity

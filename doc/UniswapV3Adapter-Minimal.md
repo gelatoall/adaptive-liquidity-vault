@@ -42,10 +42,10 @@ Notes:
 - Multi-fee-tier selection belongs in a later strategy or venue manager layer.
 - The target `pool` is treated as known configuration, so this minimal version does not depend on a V3 factory.
 - The current `IVenueAdapter` can be reused because the adapter hides the V3 NFT details internally.
-- Dynamic tick range calculation lives outside the adapter in `V3TickCalculations`; the adapter only validates and executes the tick bounds passed in `LiquidityParams`.
-- Share-accounting valuation also lives outside the adapter: `V3TwapPositionValuator` computes principal using a historical TWAP tick.
-- `VolatilityBucketStrategy` can wire a configured venue id to `V3TickCalculations` and supply fresh V3 tick bounds in rebalance targets.
-- `V3TickCalculations` rounds tick bounds outward: lower ticks round down and upper ticks round up so the legal V3 range covers, rather than shrinks, the raw target range.
+- Dynamic tick range calculation lives outside the adapter in `V3RangeCalculator`; the adapter only validates and executes the tick bounds passed in `LiquidityParams`.
+- Share-accounting valuation also lives outside the adapter: `V3Valuator` computes principal using a historical TWAP tick.
+- `VolatilityBucketStrategy` can wire a configured venue id to `V3RangeCalculator` and supply fresh V3 tick bounds in rebalance targets.
+- `V3RangeCalculator` rounds tick bounds outward: lower ticks round down and upper ticks round up so the legal V3 range covers, rather than shrinks, the raw target range.
 
 ## Responsibilities
 
@@ -182,7 +182,7 @@ Reason:
     - this minimal implementation reports `principal + position-manager-tracked owed amounts`
     - it does not reconstruct the latest uncollected fee growth that has not yet been written into `tokensOwed0/1`
     - principal uses the current pool spot tick, so this view is intended for strategy planning and reporting
-    - vault share accounting instead uses `V3TwapPositionValuator`, which computes principal at the configured TWAP tick and applies the vault's oracle prices
+    - vault share accounting instead uses `V3Valuator`, which computes principal at the configured TWAP tick and applies the vault's oracle prices
 
 - `hasPosition()`
   - purpose: report whether the adapter currently has an active V3 position
@@ -385,7 +385,7 @@ After the adapter unit tests are stable, add a separate vault integration file f
 That integration layer should verify:
 - `setVenue()` wires the vault to the V3 adapter
 - `deposit -> partial deploy -> redeem` uses the vault's idle buffer without decreasing active V3 liquidity
-- `totalAssets()` includes the position through the configured `V3TwapPositionValuator`
+- `totalAssets()` includes the position through the configured `V3Valuator`
 - synchronous redeem preserves the position NFT and tracked liquidity
 - asynchronous redeem can escrow shares, wait for V3 liquidity to return to idle, and settle without withdrawing inside the settlement call
 
@@ -404,7 +404,7 @@ The current vault can integrate this adapter without changing `IVenueAdapter`:
 - the owner can register one V3 fee tier as one venue through `setVenue(venueId, adapter, label, enabled)`
 - the owner can call `deployToVenue(venueId, amount0, amount1, params)`
 - the owner can call `withdrawFromVenue(venueId, liquidity, params)`
-- `totalAssets()` values active V3 positions through a configured `V3TwapPositionValuator`; `getPositionValue()` remains an informational amount view
+- `totalAssets()` values active V3 positions through a configured `V3Valuator`; `getPositionValue()` remains an informational amount view
 - synchronous user redemption uses idle balances and leaves the V3 NFT and liquidity unchanged
 
 This means each V3 fee tier can be represented by a separate adapter instance and registered as a separate venue while preserving the current vault abstraction.

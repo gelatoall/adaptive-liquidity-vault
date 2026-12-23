@@ -2,18 +2,17 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
-import "../src/AdaptiveLPVault.sol";
+import "../src/vault/AdaptiveLPVault.sol";
 import "../src/adapters/UniswapV3Adapter.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockPriceOracle.sol";
 import "./mocks/MockUniswapV3Pool.sol";
 import "./mocks/MockNonfungiblePositionManager.sol";
-import "../src/libraries/v3/TickMath.sol";
-import "../src/libraries/v3/LiquidityAmounts.sol";
+import "../src/libraries/UniswapV3Math.sol";
 import "../test/helpers/VaultTestHelper.sol";
 import "../test/helpers/VenueTestHelper.sol";
-import "../src/valuators/V3TwapPositionValuator.sol";
-import "../src/redemption/RedemptionManager.sol";
+import "../src/risk/V3Valuator.sol";
+import "../src/vault/RedemptionManager.sol";
 
 /// @title VaultV3IntegrationTest
 /// @notice Integration tests for `AdaptiveLPVault` wired to `UniswapV3Adapter`.
@@ -23,8 +22,8 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
     AdaptiveLPVault public vault;
 
     MockPriceOracle public oracle;
-    V3TwapPositionValuator public valuator;
-    
+    V3Valuator public valuator;
+
     MockUniswapV3Pool public pool;
     MockNonfungiblePositionManager public positionManager;
     UniswapV3Adapter public adapter;
@@ -50,8 +49,8 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
 
         // deploy vault
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
 
@@ -67,7 +66,7 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         positionManager = new MockNonfungiblePositionManager();
 
         adapter = new UniswapV3Adapter(
-            address(vault), 
+            address(vault),
             address(token0),
             address(token1),
             address(positionManager),
@@ -82,7 +81,7 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         pool.setTwapTick(0);
         vm.warp(block.timestamp + twapWindow);
 
-        valuator = new V3TwapPositionValuator(address(adapter), twapWindow);
+        valuator = new V3Valuator(address(adapter), twapWindow);
         vault.setVenueValuator(V3_LOW_VENUE_ID, address(valuator));
 
         redemptionManager = new RedemptionManager(address(vault));
@@ -150,7 +149,7 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         assertEq(token0.balanceOf(address(vault)), amount0);
         assertEq(token1.balanceOf(address(vault)), amount1);
     }
-    
+
     /// @notice Verifies deployed V3 funds and explicit fees can be withdrawn back to the vault.
     function test_WithdrawFromVenue_ReturnsFundsAndCollectsFeesFromV3() public {
         uint256 amount0 = 1 ether;
@@ -162,7 +161,7 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
 
         // vault -> pool
-        uint256 deployedLiquidity = _deployVaultToV3(vault, token0, token1, pool, positionManager, 
+        uint256 deployedLiquidity = _deployVaultToV3(vault, token0, token1, pool, positionManager,
                                 V3_LOW_VENUE_ID, tickLower, tickUpper, amount0, amount1);
 
         assertTrue(adapter.hasPosition());
@@ -192,7 +191,7 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
     function test_Redeem_UsesIdleBufferWithoutRemovingV3Position() public {
         uint256 amount0 = 1 ether;
         uint256 amount1 = 2000e6;
-        
+
         // Two users provide enough assets to create an idle liquidity buffer.
         _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
         _mintAndDeposit(token0, token1, vault, bob, amount0, amount1);
@@ -206,7 +205,7 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         uint256 deployedAmount1 = 800e6;
 
         // vault -> pool
-        uint256 deployedLiquidity = _deployVaultToV3(vault, token0, token1, pool, positionManager, 
+        uint256 deployedLiquidity = _deployVaultToV3(vault, token0, token1, pool, positionManager,
                         V3_LOW_VENUE_ID, tickLower, tickUpper, deployedAmount0, deployedAmount1);
         uint256 tokenIdBefore = adapter.tokenId();
 
@@ -249,22 +248,22 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
     function test_TotalAssets_IncludesV3PositionValue() public {
         uint256 amount0 = 1 ether;
         uint256 amount1 = 2000e6;
-        
+
         // user -> vault
         _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
 
         // vault -> pool
-        _deployVaultToV3(vault, token0, token1, pool, positionManager, 
+        _deployVaultToV3(vault, token0, token1, pool, positionManager,
                         V3_LOW_VENUE_ID, tickLower, tickUpper, amount0, amount1);
 
         (uint256 price0, uint256 price1) = oracle.getPrices();
-        
+
         uint256 idleValue = VaultMath.getAssetsTotalValue(
             token0.balanceOf(address(vault)),
-            price0, 
-            decimals0, 
+            price0,
+            decimals0,
             token1.balanceOf(address(vault)),
-            price1, 
+            price1,
             decimals1
         );
         uint256 expectedTotalAssets = idleValue + valuator.getValueInBase(price0, price1);
@@ -360,7 +359,7 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
 
         assertEq(token0.balanceOf(address(vault)), vault0Before + fee0);
         assertEq(token1.balanceOf(address(vault)), vault1Before + fee1);
-        
+
         assertTrue(adapter.hasPosition());
     }
 

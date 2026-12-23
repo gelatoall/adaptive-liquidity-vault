@@ -5,8 +5,8 @@ import "forge-std/Test.sol";
 import "../mocks/MockERC20.sol";
 import "../mocks/MockUniswapV2Pair.sol";
 import "../mocks/MockForwardingPriceOracle.sol";
-import "../../src/oracles/V2TWAPOracle.sol";
-import "../../src/AdaptiveLPVault.sol";
+import {V2TWAPOracle} from "../../src/oracles/TWAPOracle.sol";
+import "../../src/vault/AdaptiveLPVault.sol";
 
 abstract contract TwapTestHelper is Test {
     /** @dev Deploys pair/oracle baseline & links to vault. Oracle remains uninitialized until first update. */
@@ -17,13 +17,13 @@ abstract contract TwapTestHelper is Test {
         uint32 interval
     ) internal returns (MockUniswapV2Pair twapPair, V2TWAPOracle twapOracle) {
         twapPair = new MockUniswapV2Pair(address(token0), address(token1));
-        
+
         // Set baseline values to ensure the Oracle constructor captures non-zero data for its initial snapshot
         twapPair.setReserves(1_000_000, 2_000_000);
         twapPair.setCumulativePrices(1_000_000e18, 2_000_000e18);
 
         twapOracle = new V2TWAPOracle(address(twapPair), address(token0), address(token1), interval);
-        
+
         // Mirror the TWAP oracle so existing integration tests focus on TWAP behavior.
         MockForwardingPriceOracle referenceOracle = new MockForwardingPriceOracle(address(twapOracle));
         vault.setPriceOracleConfig(address(twapOracle), 1 days, address(referenceOracle), 1 days, 500);
@@ -33,14 +33,14 @@ abstract contract TwapTestHelper is Test {
     function _primeTwap(
         MockUniswapV2Pair _twapPair,
         V2TWAPOracle _twapOracle,
-        uint32 dt, 
-        uint256 avg0X112, 
+        uint32 dt,
+        uint256 avg0X112,
         uint256 avg1X112
     ) internal {
         // Fetch last snapshots from the oracle to calculate the required cumulative growth
         uint256 cum0Last = _twapOracle.price0CumulativeLast();
         uint256 cum1Last = _twapOracle.price1CumulativeLast();
-        
+
         // Simulate Uniswap V2 price accumulation: New = Old + (Price * TimeElapsed)
         uint256 cum0Now = cum0Last + avg0X112 * uint256(dt);
         uint256 cum1Now = cum1Last + avg1X112 * uint256(dt);

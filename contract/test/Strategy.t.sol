@@ -3,16 +3,15 @@ pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
 import "@openzeppelin/contracts/utils/Pausable.sol";
-import "../src/AdaptiveLPVault.sol";
+import "../src/vault/AdaptiveLPVault.sol";
 import "../src/adapters/UniswapV2Adapter.sol";
-import "../src/strategies/FixedWeightStrategy.sol";
-import "../src/strategies/VolatilityBucketStrategy.sol";
-import "../src/oracles/PriceChangeVolatilityOracle.sol";
-import "../src/oracles/V3TwapVolatilityOracle.sol";
-import "../src/interfaces/ISlippageController.sol";
-import "../src/slippage/TwapSlippageController.sol";
-import "../src/valuators/V2FairValueValuator.sol";
-import "../src/valuators/V3TwapPositionValuator.sol";
+import "./helpers/FixedWeightStrategy.sol";
+import "../src/strategies/AdaptiveRebalanceStrategy.sol";
+import {PriceChangeVolatilityOracle, V3TwapVolatilityOracle} from "../src/oracles/VolatilityOracle.sol";
+import {ISlippageController} from "../src/interfaces/ICoreInterfaces.sol";
+import "../src/risk/SlippageController.sol";
+import "../src/risk/V2Valuator.sol";
+import "../src/risk/V3Valuator.sol";
 import "./mocks/MockUniswapV3Pool.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockPriceOracle.sol";
@@ -32,12 +31,12 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
     MockVolatilityOracle public volatilityOracle;
     MockRebalanceStrategy public strategy;
     FixedWeightStrategy public fixedStrategy;
-    VolatilityBucketStrategy public volatilityStrategy;
-    
+    AdaptiveRebalanceStrategy public volatilityStrategy;
+
     MockUniswapV2Pair public pairV2;
     MockUniswapV2Router public routerV2;
     UniswapV2Adapter public adapterV2;
-    
+
     uint256 internal constant SECOND_V2_VENUE_ID = 99;
     MockUniswapV2Pair public pairV2B;
     MockUniswapV2Router public routerV2B;
@@ -46,7 +45,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
     MockUniswapV3Pool public pool;
     MockNonfungiblePositionManager public positionManager;
     UniswapV3Adapter public adapterV3;
-    TwapSlippageController public slippageController;
+    SlippageController public slippageController;
 
     address public alice = makeAddr("alice");
     address public bob = makeAddr("bob");
@@ -66,8 +65,8 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
         token1 = new MockERC20("token1", "T1", decimals1);
 
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
 
@@ -77,11 +76,11 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
 
         volatilityOracle = new MockVolatilityOracle();
 
-        slippageController = new TwapSlippageController();
+        slippageController = new SlippageController();
 
         strategy = new MockRebalanceStrategy();
         fixedStrategy = new FixedWeightStrategy();
-        volatilityStrategy = new VolatilityBucketStrategy(address(volatilityOracle), lowThresholdBps, highThresholdBps);
+        volatilityStrategy = new AdaptiveRebalanceStrategy(address(volatilityOracle), lowThresholdBps, highThresholdBps);
 
         // deploy V2 venue
         pairV2 = new MockUniswapV2Pair(address(token0), address(token1));
@@ -95,7 +94,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
         );
 
         vault.setVenue(V2_VENUE_ID, address(adapterV2), V2_LABEL, true);
-        V2FairValueValuator v2Valuator = new V2FairValueValuator(address(adapterV2));
+        V2Valuator v2Valuator = new V2Valuator(address(adapterV2));
         vault.setVenueValuator(V2_VENUE_ID, address(v2Valuator));
 
         // deploy another V2 venue for test_RebalanceWithStrategy_MovesDeployedPositionToNewVenueWithFixedWeightStrategy
@@ -109,7 +108,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
             address(pairV2B)
         );
         vault.setVenue(SECOND_V2_VENUE_ID, address(adapterV2B), bytes32("V2_B"), true);
-        V2FairValueValuator valuatorV2B = new V2FairValueValuator(address(adapterV2B));
+        V2Valuator valuatorV2B = new V2Valuator(address(adapterV2B));
         vault.setVenueValuator(SECOND_V2_VENUE_ID, address(valuatorV2B));
 
         // deploy V3 venue
@@ -125,7 +124,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
             tickUpper
         );
         vault.setVenue(V3_LOW_VENUE_ID, address(adapterV3), V3_LOW_LABEL, true);
-        V3TwapPositionValuator v3Valuator = new V3TwapPositionValuator(address(adapterV3), 1800);
+        V3Valuator v3Valuator = new V3Valuator(address(adapterV3), 1800);
         vault.setVenueValuator(V3_LOW_VENUE_ID, address(v3Valuator));
     }
 
@@ -362,7 +361,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
     function test_RebalanceWithStrategy_RevertsWhenGasPriceTooHigh() public {
         vault.setStrategy(address(strategy));
         vault.setRebalanceConfig(0, 0, 50 gwei);
-        
+
         vm.txGasPrice(51 gwei);
         vm.expectRevert(AdaptiveLPVault.GasPriceTooHigh.selector);
         vault.rebalanceWithStrategy("", _emptyWithdrawalParams());
@@ -377,7 +376,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
 
         vault.setStrategy(address(strategy));
         strategy.setSingleTarget(999, amount0, amount1, "");
-        
+
         vm.expectRevert(AdaptiveLPVault.VenueNotSet.selector);
         vault.rebalanceWithStrategy("", _emptyWithdrawalParams());
     }
@@ -427,8 +426,8 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
             venueId: V2_VENUE_ID,
             weightBps: 10_000,
             params: ""
-        }); 
-        volatilityStrategy.setBucketTargets(VolatilityBucketStrategy.Bucket.LOW, configs);
+        });
+        volatilityStrategy.setBucketTargets(AdaptiveRebalanceStrategy.Bucket.LOW, configs);
         vault.setStrategy(address(volatilityStrategy));
 
         routerV2.setNextAddLiquidityResult(amount0, amount1, liquidity);
@@ -474,16 +473,16 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
         });
 
         // Match bucket volatility level with target configs
-        VolatilityBucketStrategy oracleBackedStrategy = new VolatilityBucketStrategy(
-            address(priceChangeVolatilityOracle), 
-            lowThresholdBps, 
+        AdaptiveRebalanceStrategy oracleBackedStrategy = new AdaptiveRebalanceStrategy(
+            address(priceChangeVolatilityOracle),
+            lowThresholdBps,
             highThresholdBps
         );
-        oracleBackedStrategy.setBucketTargets(VolatilityBucketStrategy.Bucket.HIGH, configs);
+        oracleBackedStrategy.setBucketTargets(AdaptiveRebalanceStrategy.Bucket.HIGH, configs);
 
         // vault <-> strategy
         vault.setStrategy(address(oracleBackedStrategy));
-        
+
         routerV2.setNextAddLiquidityResult(amount0, amount1, liquidity);
 
         vault.rebalanceWithStrategy("", _emptyWithdrawalParams());
@@ -512,8 +511,8 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
         V3TwapVolatilityOracle v3Oracle = new V3TwapVolatilityOracle(address(pool), twapWindow);
         assertEq(v3Oracle.getVolatilityBps(), 0);
 
-        VolatilityBucketStrategy v3OracleStrategy =
-            new VolatilityBucketStrategy(address(v3Oracle), lowThresholdBps, highThresholdBps);
+        AdaptiveRebalanceStrategy v3OracleStrategy =
+            new AdaptiveRebalanceStrategy(address(v3Oracle), lowThresholdBps, highThresholdBps);
 
         RebalanceTypes.TargetConfig[] memory configs = new RebalanceTypes.TargetConfig[](1);
         configs[0] = RebalanceTypes.TargetConfig({
@@ -522,7 +521,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
             params: ""
         });
 
-        v3OracleStrategy.setBucketTargets(VolatilityBucketStrategy.Bucket.LOW, configs);
+        v3OracleStrategy.setBucketTargets(AdaptiveRebalanceStrategy.Bucket.LOW, configs);
         vault.setStrategy(address(v3OracleStrategy));
 
         routerV2.setNextAddLiquidityResult(amount0, amount1, liquidity);
@@ -612,7 +611,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
     }
 
     /// @notice volatility bucket strategy can move deployed capital from one venue to another.
-    function test_RebalanceWithStrategy_MovesDeployedPositionToNewVenueWithVolatilityBucketStrategy() public {
+    function test_RebalanceWithStrategy_MovesDeployedPositionToNewVenueWithAdaptiveRebalanceStrategy() public {
         uint256 amount0 = 10 ether;
         uint256 amount1 = 20e6;
         uint256 firstLiquidity = 10 ether;
@@ -637,7 +636,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
             params: ""
         });
         volatilityOracle.setVolatilityBps(50);
-        volatilityStrategy.setBucketTargets(VolatilityBucketStrategy.Bucket.LOW, configs);
+        volatilityStrategy.setBucketTargets(AdaptiveRebalanceStrategy.Bucket.LOW, configs);
         vault.setStrategy(address(volatilityStrategy));
 
         routerV2.setNextRemoveLiquidityResult(amount0, amount1);
@@ -669,7 +668,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
         assertEq(token0.balanceOf(address(vault)), 0);
         assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), v3Liquidity);
         assertEq(vault.venueLiquidity(V2_VENUE_ID), 0);
-        
+
         uint256 amount0Min = 9 ether;
         uint256 amount1Min = 18e6;
         uint256 deadline = block.timestamp + 300;
@@ -710,13 +709,13 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
         pool.setTwapTick(199);
         vm.warp(1800);
 
-        V3TickCalculations calculations = new V3TickCalculations(address(pool));
+        V3RangeCalculator calculations = new V3RangeCalculator(address(pool));
         volatilityStrategy.setV3TickCalculations(V3_LOW_VENUE_ID, address(calculations));
 
         slippageController.setVenueAdapter(V3_LOW_VENUE_ID, address(adapterV3));
         volatilityStrategy.setSlippageController(address(slippageController));
         volatilityStrategy.setVenueSlippageParams(
-            V3_LOW_VENUE_ID, 
+            V3_LOW_VENUE_ID,
             ISlippageController.SlippageParams({
                 maxSlippageBps: 50,
                 twapWindow: 1800
@@ -730,7 +729,7 @@ contract StrategyTest is Test, VaultTestHelper, VenueTestHelper {
             params: ""
         });
         volatilityOracle.setVolatilityBps(49);
-        volatilityStrategy.setBucketTargets(VolatilityBucketStrategy.Bucket.LOW, configs);
+        volatilityStrategy.setBucketTargets(AdaptiveRebalanceStrategy.Bucket.LOW, configs);
         vault.setStrategy(address(volatilityStrategy));
 
         _primeV3Mint(token0, token1, pool, positionManager, -60, 420, amount0, amount1);

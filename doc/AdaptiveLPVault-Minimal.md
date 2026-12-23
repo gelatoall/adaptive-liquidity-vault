@@ -398,8 +398,8 @@ The first accrual only records `lastAccrual`. Each later accrual charges no more
 5. Add each valuator's base-denominated result to the idle value.
 
 Current valuators:
-- `V2FairValueValuator` oracle-values pair reserves and applies a geometric-mean fair LP value before scaling by the adapter's LP share.
-- `V3TwapPositionValuator` computes principal at a historical TWAP tick, adds position-manager-tracked owed tokens, and applies the vault's oracle prices.
+- `V2Valuator` oracle-values pair reserves and applies a geometric-mean fair LP value before scaling by the adapter's LP share.
+- `V3Valuator` computes principal at a historical TWAP tick, adds position-manager-tracked owed tokens, and applies the vault's oracle prices.
 
 ### getTotalUnderlying
 
@@ -511,9 +511,9 @@ Both strategies operate on total vault underlying amounts reported by `getTotalU
 
 Delta comparisons currently use exact raw token amounts. Real V3 mint and increase operations may return rounding dust, so repeated identical strategy execution must be checked in mainnet-fork tests before choosing a production dust-tolerance threshold.
 
-`VolatilityBucketStrategy` can optionally map a venue id to a `V3TickCalculations` contract. When a target venue has a configured calculator, the strategy encodes fresh `UniswapV3Adapter.LiquidityParams` with tick bounds calculated from current pool tick, pool `tickSpacing()`, and the current `volatilityBps`.
+`VolatilityBucketStrategy` can optionally map a venue id to a `V3RangeCalculator` contract. When a target venue has a configured calculator, the strategy encodes fresh `UniswapV3Adapter.LiquidityParams` with tick bounds calculated from current pool tick, pool `tickSpacing()`, and the current `volatilityBps`.
 
-The strategy can also use a configured `TwapSlippageController` plus per-venue slippage params to generate `amount0Min` and `amount1Min` for dynamic V3 targets. Each controller venue id is bound to a V3 adapter, and the controller derives its validation pool from that adapter rather than from caller-supplied params. Before requesting minimum amounts, the strategy verifies that the controller-bound adapter is the same adapter registered by the vault for that venue id. The controller then checks current V3 spot price against TWAP, rejects excessive spot/TWAP deviation, and applies the configured bps haircut to desired token amounts.
+The strategy can also use a configured `SlippageController` plus per-venue slippage params to generate `amount0Min` and `amount1Min` for dynamic V3 targets. Each controller venue id is bound to a V3 adapter, and the controller derives its validation pool from that adapter rather than from caller-supplied params. Before requesting minimum amounts, the strategy verifies that the controller-bound adapter is the same adapter registered by the vault for that venue id. The controller then checks current V3 spot price against TWAP, rejects excessive spot/TWAP deviation, and applies the configured bps haircut to desired token amounts.
 
 V2 targets do not use the V3 TWAP controller. They retain their venue-specific `UniswapV2Adapter.LiquidityParams`, so V2 execution does not assume that a separate V3 pool remains synchronized with the V2 pair. When no slippage controller is configured, dynamic V3 targets preserve the legacy zero-minimum behavior; when a controller is configured, a dynamic V3 target must also have venue slippage params.
 

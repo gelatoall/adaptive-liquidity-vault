@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
-import "../src/oracles/PriceChangeVolatilityOracle.sol";
+import {PriceChangeVolatilityOracle} from "../src/oracles/VolatilityOracle.sol";
 import "./mocks/MockPriceOracle.sol";
 
 /// @notice Tests price-change based volatility calculation.

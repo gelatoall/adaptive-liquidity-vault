@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
-import "../src/oracles/V2TWAPOracle.sol";
+import {V2TWAPOracle} from "../src/oracles/TWAPOracle.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockUniswapV2Pair.sol";
 
@@ -14,7 +14,7 @@ contract OracleTest is Test {
     MockUniswapV2Pair public pair;
     V2TWAPOracle public oracle;
     uint32 public minUpdateInterval = 300; // 5 minutes
-    
+
     /// @notice Deploys token mocks, pair mock, and oracle fixture for each test.
     function setUp() public {
         token0 = new MockERC20("Token0", "TK0", 18);
@@ -25,8 +25,8 @@ contract OracleTest is Test {
         pair.setCumulativePrices(1_000_000e18, 2_000_000e18);
 
         oracle = new V2TWAPOracle(
-            address(pair), 
-            address(token0), 
+            address(pair),
+            address(token0),
             address(token1),
             minUpdateInterval
         );
@@ -37,7 +37,7 @@ contract OracleTest is Test {
         vm.expectRevert(V2TWAPOracle.ZeroAddress.selector);
         new V2TWAPOracle(
             address(0),
-            address(token0), 
+            address(token0),
             address(token1),
             minUpdateInterval
         );
@@ -48,7 +48,7 @@ contract OracleTest is Test {
         vm.expectRevert(V2TWAPOracle.ZeroAddress.selector);
         new V2TWAPOracle(
             address(pair),
-            address(0), 
+            address(0),
             address(token1),
             minUpdateInterval
         );
@@ -59,7 +59,7 @@ contract OracleTest is Test {
         vm.expectRevert(V2TWAPOracle.ZeroAddress.selector);
         new V2TWAPOracle(
             address(pair),
-            address(token0), 
+            address(token0),
             address(0),
             minUpdateInterval
         );
@@ -70,7 +70,7 @@ contract OracleTest is Test {
         vm.expectRevert(V2TWAPOracle.InvalidInterval.selector);
         new V2TWAPOracle(
             address(pair),
-            address(token0), 
+            address(token0),
             address(token1),
             0
         );
@@ -84,12 +84,12 @@ contract OracleTest is Test {
         vm.expectRevert(V2TWAPOracle.InvalidPairTokens.selector);
         new V2TWAPOracle(
             address(badPair),
-            address(token0), 
+            address(token0),
             address(token1),
             minUpdateInterval
         );
     }
-    
+
     /// @notice Snapshots pair cumulative values and timestamp during constructor.
     function test_Constructor_SnapshotsInitialCumulativesAndTimestamp() public {
         (, , uint32 ts) = pair.getReserves();
@@ -143,7 +143,7 @@ contract OracleTest is Test {
         vm.warp(block.timestamp + 1 hours);
 
         oracle.update();
-        
+
         assertEq(oracle.lastUpdatedAt(), uint256(observationTimestamp));
         assertEq(oracle.price0AverageX112(), avg0X112);
         assertEq(oracle.price1AverageX112(), avg1X112);

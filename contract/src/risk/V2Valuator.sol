@@ -3,16 +3,16 @@ pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import "@openzeppelin/contracts/utils/math/Math.sol";
-import "../interfaces/IVenueValuator.sol";
-import "../interfaces/IUniswapV2Pair.sol";
+import {IVenueValuator} from "../interfaces/IVenueAdapter.sol";
+import {IUniswapV2Pair} from "../interfaces/IUniswapV2.sol";
 import "../adapters/UniswapV2Adapter.sol";
 import "../libraries/VaultMath.sol";
 
-/// @title V2FairValueValuator
+/// @title V2Valuator
 /// @notice Values a V2 LP position without trusting the pool's current reserve ratio.
 /// @dev Oracle-values both reserves, derives fair pool value as twice their geometric mean,
 ///      then applies the adapter's share of LP supply. Integer operations round conservatively.
-contract V2FairValueValuator is IVenueValuator {
+contract V2Valuator is IVenueValuator {
     /// @notice Adapter whose LP position is valued.
     UniswapV2Adapter public immutable adapter;
 

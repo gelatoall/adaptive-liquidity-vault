@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
-import "../../src/interfaces/IUniswapV2Pair.sol";
+import {IUniswapV2Pair} from "../../src/interfaces/IUniswapV2.sol";
 
 /// @title MockUniswapV2Pair
 /// @notice Minimal LP token and reserve container used to emulate a Uniswap V2 pair.

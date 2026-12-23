@@ -3,9 +3,9 @@ pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
 import "@openzeppelin/contracts/utils/Pausable.sol";
-import "../src/AdaptiveLPVault.sol";
+import "../src/vault/AdaptiveLPVault.sol";
 import "../src/adapters/UniswapV2Adapter.sol";
-import "../src/valuators/V2FairValueValuator.sol";
+import "../src/risk/V2Valuator.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockPriceOracle.sol";
 import "./mocks/MockUniswapV2Pair.sol";
@@ -23,7 +23,7 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
     uint8 public decimals1 = 6;
     AdaptiveLPVault public vault;
     MockPriceOracle public oracle;
-    V2FairValueValuator public valuator;
+    V2Valuator public valuator;
 
     MockUniswapV2Pair public pair;
     MockUniswapV2Router public router;
@@ -40,8 +40,8 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
 
         // deploy vault
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
 
@@ -63,7 +63,7 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
         // set adapter into vault
         vault.setVenue(V2_VENUE_ID, address(adapter), V2_LABEL, true);
 
-        valuator = new V2FairValueValuator(address(adapter));
+        valuator = new V2Valuator(address(adapter));
         vault.setVenueValuator(V2_VENUE_ID, address(valuator));
     }
 
@@ -76,7 +76,7 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
         vault.setVenue(V2_VENUE_ID, address(adapter), V2_LABEL, true);
     }
-    
+
     /// @notice Verifies the vault rejects a zero-address adapter configuration.
     function test_SetVenue_RevertsWhenAdapterIsZeroAddress() public {
         // vm.prank(vault.owner());
@@ -95,7 +95,7 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
             address(otherRouter),
             address(otherPair)
         );
-        V2FairValueValuator otherValuator = new V2FairValueValuator(address(otherAdapter));
+        V2Valuator otherValuator = new V2Valuator(address(otherAdapter));
 
         vm.expectRevert(AdaptiveLPVault.ValuatorAdapterMismatch.selector);
         vault.setVenueValuator(V2_VENUE_ID, address(otherValuator));
@@ -120,12 +120,12 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
         vm.expectRevert(abi.encodeWithSelector(AdaptiveLPVault.VenueValuatorNotSet.selector, V2_VENUE_ID));
         vault.deployToVenue(V2_VENUE_ID, 1 ether, 1e6, "");
     }
-    
+
     /// @notice Verifies deployment to a venue fails when no venue has been configured.
     function test_DeployToVenue_RevertsWhenVenueNotSet() public {
         AdaptiveLPVault freshVault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
         vm.expectRevert(AdaptiveLPVault.VenueNotSet.selector);
@@ -211,12 +211,12 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
         assertEq(token0.balanceOf(address(vault)), amount0);
         assertEq(token1.balanceOf(address(vault)), amount1);
     }
-    
+
     /// @notice Verifies withdrawal from a venue fails when no venue has been configured.
     function test_WithdrawFromVenue_RevertsWhenVenueNotSet() public {
         AdaptiveLPVault freshVault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
         vm.expectRevert(AdaptiveLPVault.VenueNotSet.selector);
@@ -260,7 +260,7 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
         // vault receives underlying token
         assertEq(token0.balanceOf(address(vault)), vaultToken0Before + amount0Out);
         assertEq(token1.balanceOf(address(vault)), vaultToken1Before + amount1Out);
-        
+
         // adapter'LP decreases to 0
         assertEq(pair.balanceOf(address(adapter)), adapterLpBefore - liquidityMinted);
         assertEq(pair.balanceOf(address(adapter)), 0);
@@ -394,11 +394,11 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
             interval
         );
         _primeTwap(twapPair, twap, interval, avg0X112, avg1X112);
-        
+
         uint256 amount0 = reserve0;
         uint256 amount1 = reserve1;
         _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
-        
+
         uint256 totalAssetsBeforeDeploy = vault.totalAssets();
         assertEq(totalAssetsBeforeDeploy, 2e18);
 
@@ -411,7 +411,7 @@ contract VaultV2IntegrationTest is Test, TwapTestHelper, VaultTestHelper, VenueT
 
         assertEq(totalAssetsBeforeDeploy, totalAssetsAfterDeploy);
         assertEq(pair.balanceOf(address(adapter)), liquidityMinted);
-        
+
         assertEq(token0.balanceOf(address(vault)), 0);
         assertEq(token1.balanceOf(address(vault)), 0);
         assertEq(token0.balanceOf(address(pair)), amount0);

@@ -3,8 +3,7 @@ pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "../interfaces/IUniswapV2Pair.sol";
-import "../interfaces/IUniswapV2Router.sol";
+import {IUniswapV2Pair, IUniswapV2Router} from "../interfaces/IUniswapV2.sol";
 import "../interfaces/IVenueAdapter.sol";
 
 /// @title UniswapV2Adapter
@@ -19,7 +18,7 @@ contract UniswapV2Adapter is IVenueAdapter {
 
     /// @notice Uniswap V2 pair used for LP accounting and reserve reads.
     IUniswapV2Pair public immutable pair;
-    
+
     /// @notice Uniswap V2 router used for add/remove liquidity execution.
     IUniswapV2Router public immutable router;
 
@@ -120,7 +119,7 @@ contract UniswapV2Adapter is IVenueAdapter {
         address _router,
         address _pair
     ) {
-        if (_vault == address(0) || _router == address(0) || _pair == address(0) 
+        if (_vault == address(0) || _router == address(0) || _pair == address(0)
             || _token0 == address(0) || _token1 == address(0)) {
             revert ZeroAddress();
         }
@@ -166,13 +165,13 @@ contract UniswapV2Adapter is IVenueAdapter {
         uint256 amount0Used;
         uint256 amount1Used;
         (amount0Used, amount1Used, liquidity) = router.addLiquidity(
-            address(token0), address(token1), 
-            amount0, amount1, 
-            p.amount0Min, p.amount1Min, 
-            address(this), 
+            address(token0), address(token1),
+            amount0, amount1,
+            p.amount0Min, p.amount1Min,
+            address(this),
             p.deadline
         );
-        
+
         // Record or infer the minted LP tokens.
         // Keep LP tokens in the adapter.
         // Return any unused token dust to the vault.
@@ -195,7 +194,7 @@ contract UniswapV2Adapter is IVenueAdapter {
     /// @inheritdoc IVenueAdapter
     /// @dev `params` optionally encodes {@link LiquidityParams}. Empty params use zero minimums and `block.timestamp`.
     function removeLiquidity(
-        uint256 liquidity, 
+        uint256 liquidity,
         bytes calldata params
     ) external override onlyVault returns (uint256 amount0, uint256 amount1) {
         // Reject if liquidity is zero.
@@ -215,10 +214,10 @@ contract UniswapV2Adapter is IVenueAdapter {
         // Call the V2 router to remove liquidity.
         LiquidityParams memory p = _decodeLiquidityParams(params);
         (amount0, amount1) = router.removeLiquidity(
-            address(token0), address(token1), 
-            liquidity, 
-            p.amount0Min, p.amount1Min, 
-            address(this), 
+            address(token0), address(token1),
+            liquidity,
+            p.amount0Min, p.amount1Min,
+            address(this),
             p.deadline
         );
 
@@ -249,7 +248,7 @@ contract UniswapV2Adapter is IVenueAdapter {
         // Read the adapter's LP token balance.
         uint256 lpBalance = pair.balanceOf(address(this));
         if (lpBalance == 0) {
-            return (0, 0); 
+            return (0, 0);
         }
 
         // Read the pair reserves and total LP supply.
@@ -258,11 +257,11 @@ contract UniswapV2Adapter is IVenueAdapter {
         if (totalLpBalance == 0) {
             revert InvalidTotalSupply();
         }
-        
+
         // Compute the adapter's proportional share of reserve0 and reserve1.
         uint256 proportional0 = reserve0 * lpBalance / totalLpBalance;
         uint256 proportional1 = reserve1 * lpBalance / totalLpBalance;
-        
+
         // Return the underlying token amounts.
         if (address(token0) == pair.token0()) {
             amount0 = proportional0;

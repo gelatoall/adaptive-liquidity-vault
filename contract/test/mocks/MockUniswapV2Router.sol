@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "../../src/interfaces/IUniswapV2Router.sol";
-import "../../src/AdaptiveLPVault.sol";
+import {IUniswapV2Router} from "../../src/interfaces/IUniswapV2.sol";
+import "../../src/vault/AdaptiveLPVault.sol";
 import "./MockERC20.sol";
 import "./MockUniswapV2Pair.sol";
 
@@ -122,7 +122,7 @@ contract MockUniswapV2Router is IUniswapV2Router {
         lastRemoveAmountAMin = amountAMin;
         lastRemoveAmountBMin = amountBMin;
         lastRemoveDeadline = deadline;
-        
+
         if (liquidity > 0) {
             pair.burnLp(msg.sender, liquidity);
         }

@@ -2,9 +2,9 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
-import "../src/AdaptiveLPVault.sol";
+import "../src/vault/AdaptiveLPVault.sol";
 import "../src/adapters/UniswapV3Adapter.sol";
-import "../src/valuators/V3TwapPositionValuator.sol";
+import "../src/risk/V3Valuator.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockPriceOracle.sol";
 import "./mocks/MockUniswapV3Pool.sol";
@@ -21,7 +21,7 @@ contract RebalanceV3Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
     AdaptiveLPVault public vault;
 
     MockPriceOracle public oracle;
-    
+
     MockUniswapV3Pool public pool;
     MockNonfungiblePositionManager public positionManager;
     UniswapV3Adapter public adapter;
@@ -43,8 +43,8 @@ contract RebalanceV3Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
 
         // deploy vault
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
 
@@ -58,9 +58,9 @@ contract RebalanceV3Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
         pool.setSlot0FromTick(0);
 
         positionManager = new MockNonfungiblePositionManager();
-        
+
         adapter = new UniswapV3Adapter(
-            address(vault), 
+            address(vault),
             address(token0),
             address(token1),
             address(positionManager),
@@ -72,7 +72,7 @@ contract RebalanceV3Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
         // set V3 adapter into vault
         vault.setVenue(V3_LOW_VENUE_ID, address(adapter), V3_LOW_LABEL, true);
 
-        V3TwapPositionValuator valuator = new V3TwapPositionValuator(address(adapter), 1800);
+        V3Valuator valuator = new V3Valuator(address(adapter), 1800);
         vault.setVenueValuator(V3_LOW_VENUE_ID, address(valuator));
     }
 

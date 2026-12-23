@@ -2,20 +2,17 @@
 pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
-import "../interfaces/IVenueValuator.sol";
-import "../interfaces/INonfungiblePositionManager.sol";
-import "../interfaces/IUniswapV3Pool.sol";
+import {IVenueValuator} from "../interfaces/IVenueAdapter.sol";
+import {IUniswapV3Pool, INonfungiblePositionManager} from "../interfaces/IUniswapV3.sol";
 import "../adapters/UniswapV3Adapter.sol";
-import "../libraries/V3TwapLib.sol";
 import "../libraries/VaultMath.sol";
-import "../libraries/v3/TickMath.sol";
-import "../libraries/v3/LiquidityAmounts.sol";
+import "../libraries/UniswapV3Math.sol";
 
-/// @title V3TwapPositionValuator
+/// @title V3Valuator
 /// @notice Values one V3 adapter position using the pool's TWAP tick.
 /// @dev Computes principal at the TWAP tick, adds position-manager-tracked owed tokens,
 ///      maps pool token order into vault order, and applies vault-supplied oracle prices.
-contract V3TwapPositionValuator is IVenueValuator {
+contract V3Valuator is IVenueValuator {
     /// @notice Adapter whose NFT position is valued.
     UniswapV3Adapter public immutable adapter;
 

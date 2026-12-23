@@ -2,12 +2,12 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
-import "../src/AdaptiveLPVault.sol";
+import "../src/vault/AdaptiveLPVault.sol";
 import "../src/adapters/UniswapV2Adapter.sol";
 import "../src/adapters/UniswapV3Adapter.sol";
-import "../src/valuators/V2FairValueValuator.sol";
-import "../src/valuators/V3TwapPositionValuator.sol";
-import "../src/redemption/RedemptionManager.sol";
+import "../src/risk/V2Valuator.sol";
+import "../src/risk/V3Valuator.sol";
+import "../src/vault/RedemptionManager.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockPriceOracle.sol";
 import "./mocks/MockUniswapV2Pair.sol";
@@ -22,9 +22,9 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
     MockERC20 public token1;
     AdaptiveLPVault public vault;
     MockPriceOracle public oracle;
-    V2FairValueValuator public valuatorV2;
-    V3TwapPositionValuator public valuatorV3;
-    
+    V2Valuator public valuatorV2;
+    V3Valuator public valuatorV3;
+
     MockUniswapV2Pair public pairV2;
     MockUniswapV2Router public routerV2;
     UniswapV2Adapter public adapterV2;
@@ -50,8 +50,8 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         token1 = new MockERC20("token1", "T1", decimals1);
 
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
 
@@ -75,7 +75,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         poolV3Low.setSlot0FromTick(0);
         positionManagerV3Low = new MockNonfungiblePositionManager();
         adapterV3Low = new UniswapV3Adapter(
-            address(vault), 
+            address(vault),
             address(token0),
             address(token1),
             address(positionManagerV3Low),
@@ -89,8 +89,8 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         poolV3Low.setTwapTick(0);
         vm.warp(block.timestamp + twapWindow);
-        valuatorV2 = new V2FairValueValuator(address(adapterV2));
-        valuatorV3 = new V3TwapPositionValuator(address(adapterV3Low), twapWindow);
+        valuatorV2 = new V2Valuator(address(adapterV2));
+        valuatorV3 = new V3Valuator(address(adapterV3Low), twapWindow);
         vault.setVenueValuator(V2_VENUE_ID, address(valuatorV2));
         vault.setVenueValuator(V3_LOW_VENUE_ID, address(valuatorV3));
 
@@ -109,7 +109,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         MockUniswapV3Pool poolV3Mid = new MockUniswapV3Pool(address(token0), address(token1), 3000);
         MockNonfungiblePositionManager positionManagerV3Mid = new MockNonfungiblePositionManager();
         UniswapV3Adapter adapterV3Mid = new UniswapV3Adapter(
-            address(vault), 
+            address(vault),
             address(token0),
             address(token1),
             address(positionManagerV3Mid),
@@ -121,7 +121,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         MockUniswapV3Pool poolV3High = new MockUniswapV3Pool(address(token0), address(token1), 10000);
         MockNonfungiblePositionManager positionManagerV3High = new MockNonfungiblePositionManager();
         UniswapV3Adapter adapterV3High = new UniswapV3Adapter(
-            address(vault), 
+            address(vault),
             address(token0),
             address(token1),
             address(positionManagerV3High),
@@ -236,7 +236,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         uint256 v3Amount1 = 8e6;
 
         _deployVaultToV2(vault, routerV2, V2_VENUE_ID, v2Amount0, v2Amount1, v2Amount0, v2Amount1, v2Liquidity);
-        uint256 v3Liquidity = _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low, 
+        uint256 v3Liquidity = _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low,
                                     V3_LOW_VENUE_ID, tickLower, tickUpper, v3Amount0, v3Amount1);
 
         assertEq(vault.venueLiquidity(V2_VENUE_ID), v2Liquidity);
@@ -266,7 +266,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         vm.expectRevert(AdaptiveLPVault.VenueNotSet.selector);
         vault.deployToVenue(unknownVenueId, 1 ether, 2e6, "");
     }
-    
+
     function test_WithdrawFromVenue_TracksPerVenueLiquidity() public {
         _mintAndDeposit(token0, token1, vault, alice, 10 ether, 20e6);
 
@@ -278,7 +278,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         uint256 v3Amount1 = 8e6;
 
         _deployVaultToV2(vault, routerV2, V2_VENUE_ID, v2Amount0, v2Amount1, v2Amount0, v2Amount1, v2Liquidity);
-        uint256 v3Liquidity = _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low, 
+        uint256 v3Liquidity = _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low,
                                     V3_LOW_VENUE_ID, tickLower, tickUpper, v3Amount0, v3Amount1);
 
         uint256 v2Amount0Out = v2Amount0;
@@ -511,7 +511,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         poolV3Mid.setSlot0FromTick(0);
         poolV3Mid.setTwapTick(0);
 
-        V3TwapPositionValuator valuatorV3Mid = new V3TwapPositionValuator(address(adapterV3Mid), twapWindow);
+        V3Valuator valuatorV3Mid = new V3Valuator(address(adapterV3Mid), twapWindow);
         vault.setVenue(V3_MID_VENUE_ID, address(adapterV3Mid), V3_MID_LABEL, true);
         vault.setVenueValuator(V3_MID_VENUE_ID, address(valuatorV3Mid));
 
@@ -635,11 +635,11 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         uint256 v3Amount1 = 8e6;
 
         _deployVaultToV2(vault, routerV2, V2_VENUE_ID, v2Amount0, v2Amount1, v2Amount0, v2Amount1, v2Liquidity);
-        _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low, 
+        _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low,
                                     V3_LOW_VENUE_ID, tickLower, tickUpper, v3Amount0, v3Amount1);
-        
+
         pairV2.setReserves(uint112(v2Amount0), uint112(v2Amount1));
-        
+
         (uint256 price0, uint256 price1) = oracle.getPrices();
         uint256 idleValue = VaultMath.getAssetsTotalValue(
             token0.balanceOf(address(vault)),
@@ -700,7 +700,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         vm.prank(alice);
         (uint256 amount0Out, uint256 amount1Out) = vault.redeem(aliceShares, alice, alice, 0, 0);
-        
+
         assertEq(amount0Out, expectedAmount0Out);
         assertEq(amount1Out, expectedAmount1Out);
 

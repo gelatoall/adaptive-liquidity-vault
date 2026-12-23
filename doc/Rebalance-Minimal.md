@@ -27,7 +27,7 @@ This version includes:
 - `minCooldown`, `minVolatilityDelta`, and `maxGasPrice` guards for strategy-driven rebalances
 - optional oracle health check for strategy-driven rebalances
 - `PriceChangeVolatilityOracle` as a minimal on-chain volatility source
-- `TwapSlippageController` for TWAP-validated V3 add-liquidity minimum amounts
+- `SlippageController` for TWAP-validated V3 add-liquidity minimum amounts
 - duplicate venue target validation
 - unset and disabled venue validation
 - proportional withdrawal of excess tracked venue liquidity
@@ -259,8 +259,8 @@ The owner configures:
 - a low-volatility upper threshold
 - a medium-volatility upper threshold
 - one valid `TargetConfig[]` allocation for each bucket that may be used
-- optional `V3TickCalculations` contracts per V3 venue
-- optional `TwapSlippageController` and per-venue slippage params for V3 add-liquidity minimum amounts
+- optional `V3RangeCalculator` contracts per V3 venue
+- optional `SlippageController` and per-venue slippage params for V3 add-liquidity minimum amounts
 
 For the current minimal version, the strategy reads volatility from `IVolatilityOracle`:
 
@@ -279,10 +279,10 @@ The selected weights are applied to current total underlying amounts from `vault
 
 `getRecommendedTargets()` exposes the current bucket's configured `TargetConfig[]` for keepers, frontends, and monitoring. This is the multi-venue equivalent of a single `getRecommendedVenue()` helper: it reports the selected venue ids and weights, but it does not calculate token amounts or execute a rebalance.
 
-For venues with a configured `V3TickCalculations` contract, `buildTargets(...)` replaces the stored static params with freshly encoded `UniswapV3Adapter.LiquidityParams`. The generated params use:
+For venues with a configured `V3RangeCalculator` contract, `buildTargets(...)` replaces the stored static params with freshly encoded `UniswapV3Adapter.LiquidityParams`. The generated params use:
 - `amount0Min` and `amount1Min` from the configured slippage controller when configured, otherwise zero
 - `deadline = block.timestamp`
-- `tickLower` and `tickUpper` from `V3TickCalculations.calculateTickRange(volatilityBps)`
+- `tickLower` and `tickUpper` from `V3RangeCalculator.calculateTickRange(volatilityBps)`
 
 This wires volatility-based V3 range selection and TWAP-validated add-liquidity minimum amounts into the strategy layer. The controller checks that the target venue id matches the configured V3 pool, compares current spot price against TWAP, rejects excessive spot/TWAP deviation, and then applies the configured bps haircut to desired token amounts.
 

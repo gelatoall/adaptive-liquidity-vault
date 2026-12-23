@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "../../src/interfaces/IRebalanceStrategy.sol";
+import {IRebalanceStrategy} from "../../src/interfaces/ICoreInterfaces.sol";
 import "../../src/libraries/RebalanceTypes.sol";
 
 /// @notice Test strategy that returns preset rebalance targets.
@@ -22,13 +22,13 @@ contract MockRebalanceStrategy is IRebalanceStrategy {
 
     /// @notice Stores two targets to be returned by `buildTargets`.
     function setTwoTargets(
-        uint256 _venueId0, 
-        uint256 _amount0Venue0, 
-        uint256 _amount1Venue0, 
+        uint256 _venueId0,
+        uint256 _amount0Venue0,
+        uint256 _amount1Venue0,
         bytes calldata _params0,
-        uint256 _venueId1, 
-        uint256 _amount0Venue1, 
-        uint256 _amount1Venue1, 
+        uint256 _venueId1,
+        uint256 _amount0Venue1,
+        uint256 _amount1Venue1,
         bytes calldata _params1
     ) external {
         delete targets;

@@ -95,7 +95,7 @@ Current code status:
   - `setVenue(venueId, adapter, label, enabled)`
   - `deployToVenue(venueId, amount0, amount1, params)`
   - `withdrawFromVenue(venueId, liquidity, params)`
-  - `V2FairValueValuator` for trusted `totalAssets()` accounting of the deployed LP position
+  - `V2Valuator` for trusted `totalAssets()` accounting of the deployed LP position
 
 ## Public Functions
 
@@ -142,7 +142,7 @@ Current code status:
     - keeping it public makes integration easier for frontends, monitoring, scripts, and keepers
   - accounting note:
     - this reserve-ratio-based amount view is informational and is not used directly by vault share accounting
-    - `AdaptiveLPVault.totalAssets()` uses `V2FairValueValuator`, which oracle-values both reserves and applies a geometric-mean fair LP value before scaling by LP ownership
+    - `AdaptiveLPVault.totalAssets()` uses `V2Valuator`, which oracle-values both reserves and applies a geometric-mean fair LP value before scaling by LP ownership
 
 - `hasPosition()`
   - purpose: report whether the adapter currently has an active venue position

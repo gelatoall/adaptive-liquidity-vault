@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "../../src/interfaces/IVolatilityOracle.sol";
+import {IVolatilityOracle} from "../../src/interfaces/ICoreInterfaces.sol";
 
 /// @notice Test volatility oracle with manually controlled output.
 contract MockVolatilityOracle is IVolatilityOracle {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "../../src/interfaces/IUniswapV3Pool.sol";
-import "../../src/libraries/v3/TickMath.sol";
+import {IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
+import "../../src/libraries/UniswapV3Math.sol";
 
 /// @title MockUniswapV3Pool
 /// @notice Minimal Uniswap V3 pool mock used by adapter tests.

@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "@openzeppelin/contracts/utils/math/Math.sol";
-import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
-import "../interfaces/IPriceOracle.sol";
-import "../interfaces/IUniswapV2Pair.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+
+import {IPriceOracle} from "../interfaces/ICoreInterfaces.sol";
+import {IUniswapV2Pair} from "../interfaces/IUniswapV2.sol";
+import {IUniswapV3Pool} from "../interfaces/IUniswapV3.sol";
+import {V3TwapLib} from "../libraries/UniswapV3Math.sol";
+
+// ============================================
+// Uniswap V2 TWAP Oracle
+// ============================================
 
 /// @title V2TWAPOracle
 /// @notice Uniswap V2 TWAP oracle that returns both configured token prices denominated in token0.
@@ -131,7 +139,7 @@ contract V2TWAPOracle is IPriceOracle {
         if (!direct && !reversed) {
             revert InvalidPairTokens();
         }
-        
+
         price0CumulativeLast = pair.price0CumulativeLast();
         price1CumulativeLast = pair.price1CumulativeLast();
         (, , uint32 ts) = pair.getReserves();
@@ -150,8 +158,8 @@ contract V2TWAPOracle is IPriceOracle {
 
         uint32 timeElapsed;
         unchecked { // Relying on wrap-around for TWAP
-            timeElapsed = tsNow - blockTimestampLast; 
-        } 
+            timeElapsed = tsNow - blockTimestampLast;
+        }
         if (timeElapsed == 0) {
             revert ZeroTimeElapsed();
         }
@@ -215,5 +223,27 @@ contract V2TWAPOracle is IPriceOracle {
         // Convert the raw-unit ratio into whole-token prices in the token0 numeraire.
         price0 = PRECISION;
         price1 = Math.mulDiv(rawToken1Price, 10 ** token1Decimals, 10 ** token0Decimals);
+    }
+}
+
+// ============================================
+// Uniswap V3 TWAP Oracle
+// ============================================
+
+/// @notice Reads Uniswap V3's built-in oracle and returns TWAP prices.
+contract V3TWAPOracle {
+    IUniswapV3Pool public immutable pool;
+
+    error ZeroAddress();
+
+    constructor(address _pool) {
+        if (_pool == address(0)) revert ZeroAddress();
+        pool = IUniswapV3Pool(_pool);
+    }
+
+    /// @notice Returns the TWAP price over a historical period.
+    /// @param period Seconds to look back.
+    function getTWAP(uint32 period) public view returns (uint256 price) {
+        price = V3TwapLib.getTwapPrice(pool, period);
     }
 }

@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
 import "@openzeppelin/contracts/utils/Pausable.sol";
-import "../src/AdaptiveLPVault.sol";
+import "../src/vault/AdaptiveLPVault.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockFeeOnTransferERC20.sol";
 import "./mocks/MockPriceOracle.sol";
@@ -14,7 +14,7 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
     AdaptiveLPVault public vault;
     MockERC20 public token0;
     MockERC20 public token1;
-    uint8 public decimals0 = 18; 
+    uint8 public decimals0 = 18;
     uint8 public decimals1 = 6;
     MockPriceOracle public oracle;
 
@@ -26,8 +26,8 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
         token1 = new MockERC20("token1", "T1", 6);
 
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
 
@@ -45,12 +45,12 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
         assertEq(vault.decimals0(), 18);
         assertEq(vault.decimals1(), 6);
     }
-    
+
     function test_Constructor_RevertsWhenToken0IsZeroAddress() public {
         vm.expectRevert(AdaptiveLPVault.ZeroAddress.selector);
         new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(0), address(token1),
             decimals0, decimals1
         );
     }
@@ -76,8 +76,8 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
     function test_Constructor_RevertsWhenDecimals0IsZero() public {
         vm.expectRevert(AdaptiveLPVault.ZeroDecimals.selector);
         new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             0, decimals1
         );
     }
@@ -143,7 +143,7 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
         uint256 amount0 = 1e18;
         uint256 amount1 = 2000e6;
         oracle.setPrices(price0, price1);
-        
+
         _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
 
         assertEq(vault.totalAssets(), 2e18);
@@ -416,14 +416,14 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
         uint256 amount0 = 1e18;
         uint256 amount1 = 2000e6;
         oracle.setPrices(price0, price1);
-        
+
         _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
         assertEq(vault.totalAssets(), 2e18);
 
         price0 = 2e18;
         price1 = 5e14;
         oracle.setPrices(price0, price1);
-        
+
         token0.mint(bob, amount0);
         vm.startPrank(bob);
         token0.approve(address(vault), amount0);
@@ -664,7 +664,7 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
 
         _mintAndDeposit(token0, token1, vault, bob, amount0, amount1);
         assertEq(vault.balanceOf(bob), 2e18);
-    
+
         assertEq(vault.totalSupply(), 4e18);
 
         uint256 shares = 1e18;
@@ -681,10 +681,10 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
         uint256 amount0 = 1e18;
         uint256 amount1 = 2000e6;
         oracle.setPrices(price0, price1);
-        
+
         _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
         assertEq(vault.balanceOf(alice), 2e18 - vault.MINIMUM_LOCKED_SHARES());
-        
+
         uint256 shares = 1e18;
         vm.prank(alice);
         (uint256 amount0Out, uint256 amount1Out) = vault.redeem(shares, alice, alice, 0, 0);
@@ -749,7 +749,7 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
         // Bob receives the underlying tokens.
         assertEq(token0.balanceOf(bob), expectedAmount0Out);
         assertEq(token1.balanceOf(bob), expectedAmount1Out);
-        
+
         assertEq(vault.totalSupply(), vault.MINIMUM_LOCKED_SHARES());
 
         // Allowance was consumed.
@@ -828,7 +828,7 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
 
         assertFalse(twap.initialized());
         assertEq(uint256(vault.checkSystemHealth()), uint256(AdaptiveLPVault.SystemStatus.ORACLE_STALE));
-        
+
         uint256 amount0 = 1e18;
         uint256 amount1 = 2000e6;
         token0.mint(alice, amount0);
@@ -859,7 +859,7 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
         );
         _primeTwap(twapPair, twap, interval, avg0X112, avg1X112);
         assertTrue(twap.initialized());
-        
+
         (uint256 price0, uint256 price1) = twap.getPrices();
         assertEq(price0, 1e18, "twap price0");
         assertApproxEqAbs(price1, 0.0005 ether, 1, "twap price1");
@@ -905,12 +905,12 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
             interval
         );
         _primeTwap(twapPair, twap, interval, avg0X112, avg1X112);
-        
+
         uint256 amount0 = 1e18;
         uint256 amount1 = 1e6;
 
         _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
-        
+
         assertEq(vault.totalAssets(), 1e18 + 5e14);
     }
 }

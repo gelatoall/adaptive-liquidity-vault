@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "../../src/interfaces/INonfungiblePositionManager.sol";
-import "../../src/AdaptiveLPVault.sol";
+import {INonfungiblePositionManager} from "../../src/interfaces/IUniswapV3.sol";
+import "../../src/vault/AdaptiveLPVault.sol";
 import "./MockERC20.sol";
 
 /// @title MockNonfungiblePositionManager
@@ -30,7 +30,7 @@ contract MockNonfungiblePositionManager is INonfungiblePositionManager {
     AdaptiveLPVault private reentryVault;
 
     mapping(uint256 => Position) internal _positions;
-    
+
     // Pre-programmed results for deterministic tests.
     uint128 public nextMintLiquidity;
     uint256 public nextMintAmount0Used;
@@ -62,7 +62,7 @@ contract MockNonfungiblePositionManager is INonfungiblePositionManager {
     function setReentryVault(AdaptiveLPVault _vault) external {
         reentryVault = _vault;
     }
-    
+
     /// @notice Sets the next mint result returned by the mock.
     function setNextMintResult(
         uint128 liquidity_,
@@ -139,11 +139,11 @@ contract MockNonfungiblePositionManager is INonfungiblePositionManager {
     }
 
     /// @inheritdoc INonfungiblePositionManager
-    function mint(INonfungiblePositionManager.MintParams calldata params) 
+    function mint(INonfungiblePositionManager.MintParams calldata params)
         external payable returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)
     {
         _attemptVaultReentry();
-                
+
         tokenId = nextTokenId++;
         lastMintAmount0Min = params.amount0Min;
         lastMintAmount1Min = params.amount1Min;
@@ -205,7 +205,7 @@ contract MockNonfungiblePositionManager is INonfungiblePositionManager {
         external payable returns (uint256 amount0, uint256 amount1)
     {
         Position storage p = _positions[params.tokenId];
-        
+
         require(p.exists, "NO_POSITION");
         require(p.liquidity >= params.liquidity, "Insufficient liquidity");
         lastDecreaseAmount0Min = params.amount0Min;
@@ -227,7 +227,7 @@ contract MockNonfungiblePositionManager is INonfungiblePositionManager {
         external payable returns (uint256 amount0, uint256 amount1)
     {
         Position storage p = _positions[params.tokenId];
-        
+
         require(p.exists, "NO_POSITION");
         amount0 = p.tokensOwed0 > params.amount0Max ? params.amount0Max : p.tokensOwed0;
         amount1 = p.tokensOwed1 > params.amount1Max ? params.amount1Max : p.tokensOwed1;
@@ -251,14 +251,14 @@ contract MockNonfungiblePositionManager is INonfungiblePositionManager {
     function addFees(uint256 tokenId, uint128 amount0, uint128 amount1) external {
         Position storage p = _positions[tokenId];
         require(p.exists, "NO_POSITION");
-        
+
         p.tokensOwed0 += amount0;
         p.tokensOwed1 += amount1;
 
         if (amount0 > 0) MockERC20(p.token0).mint(address(this), amount0);
         if (amount1 > 0) MockERC20(p.token1).mint(address(this), amount1);
     }
-    
+
     /// @notice Clears the preprogrammed mint result.
     function _resetMintState() internal {
         nextMintLiquidity = 0;

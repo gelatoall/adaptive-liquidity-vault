@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "../../src/AdaptiveLPVault.sol";
+import "../../src/vault/AdaptiveLPVault.sol";
 import "../../src/libraries/RebalanceTypes.sol";
 import "./VaultTestHelper.sol";
 

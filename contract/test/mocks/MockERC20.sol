@@ -12,7 +12,7 @@ contract MockERC20 is ERC20 {
     /// @param symbol Token symbol used by the ERC20 metadata extension.
     /// @param _decimals Token decimals returned by {decimals}.
     constructor(
-        string memory name, 
+        string memory name,
         string memory symbol,
         uint8 _decimals
     ) ERC20(name, symbol) {

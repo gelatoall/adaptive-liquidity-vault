@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import "../interfaces/IUniswapV3Pool.sol";
+import {IUniswapV3Pool} from "../interfaces/IUniswapV3.sol";
 
 /// @notice Calculates Uniswap V3 position tick ranges from pool state and volatility signals.
-contract V3TickCalculations {
+contract V3RangeCalculator {
     /// @notice V3 pool whose current tick and tick spacing are used for range calculation.
     IUniswapV3Pool public immutable v3Pool;
 

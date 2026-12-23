@@ -2,21 +2,21 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
-import "../src/interfaces/ISlippageController.sol";
-import "../src/slippage/TwapSlippageController.sol";
+import {ISlippageController} from "../src/interfaces/ICoreInterfaces.sol";
+import "../src/risk/SlippageController.sol";
 import "../src/adapters/UniswapV3Adapter.sol";
 import "./mocks/MockNonfungiblePositionManager.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockUniswapV3Pool.sol";
 import "./helpers/VenueTestHelper.sol";
 
-contract TwapSlippageControllerTest is Test, VenueTestHelper {
+contract SlippageControllerTest is Test, VenueTestHelper {
     uint32 internal constant TWAP_WINDOW = 1800;
 
     MockERC20 public token0;
     MockERC20 public token1;
     MockUniswapV3Pool public pool;
-    TwapSlippageController public slippageController;
+    SlippageController public slippageController;
     MockNonfungiblePositionManager public positionManager;
     UniswapV3Adapter public adapter;
 
@@ -36,14 +36,14 @@ contract TwapSlippageControllerTest is Test, VenueTestHelper {
             600
         );
 
-        slippageController = new TwapSlippageController();
+        slippageController = new SlippageController();
         slippageController.setVenueAdapter(V3_LOW_VENUE_ID, address(adapter));
         vm.warp(TWAP_WINDOW);
     }
 
     function _slippageParams(uint256 _maxSlippageBps) internal view returns (ISlippageController.SlippageParams memory){
         return ISlippageController.SlippageParams({
-            maxSlippageBps: _maxSlippageBps,      
+            maxSlippageBps: _maxSlippageBps,
             twapWindow: TWAP_WINDOW
         });
     }
@@ -58,7 +58,7 @@ contract TwapSlippageControllerTest is Test, VenueTestHelper {
             V3_LOW_VENUE_ID, 100 ether, 20_000e6, _slippageParams(maxSlippageBps));
 
         assertEq(min0, 99.5 ether);
-        assertEq(min1, 19_900e6);    
+        assertEq(min1, 19_900e6);
     }
 
     /// @notice A large spot-vs-TWAP deviation blocks min amount calculation.
@@ -66,18 +66,18 @@ contract TwapSlippageControllerTest is Test, VenueTestHelper {
         pool.setTwapTick(0);
         pool.setSlot0FromTick(1000);
 
-        vm.expectRevert(TwapSlippageController.ExcessiveTwapDeviation.selector);
+        vm.expectRevert(SlippageController.ExcessiveTwapDeviation.selector);
         slippageController.calculateMinAmounts(V3_LOW_VENUE_ID, 100 ether, 20_000e6, _slippageParams(50));
     }
 
     /// @notice A venue without a bound V3 adapter cannot request TWAP-validated minimum amounts.
     function test_CalculateMinAmounts_RevertsWhenVenueAdapterNotSet() public {
-        vm.expectRevert(TwapSlippageController.VenueAdapterNotSet.selector);
+        vm.expectRevert(SlippageController.VenueAdapterNotSet.selector);
         slippageController.calculateMinAmounts(V3_MID_VENUE_ID, 100 ether, 20_000e6, _slippageParams(50));
     }
 
     function test_CalculateMinAmounts_RevertsWhenBpsExceedsMax() public {
-        vm.expectRevert(TwapSlippageController.InvalidBps.selector);
+        vm.expectRevert(SlippageController.InvalidBps.selector);
 
         slippageController.calculateMinAmounts(
             V3_LOW_VENUE_ID,

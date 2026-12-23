@@ -7,9 +7,9 @@ import "./mocks/MockERC20.sol";
 import "./mocks/MockUniswapV2Pair.sol";
 import "./mocks/MockUniswapV2Router.sol";
 import "./mocks/MockPriceOracle.sol";
-import "../src/AdaptiveLPVault.sol";
+import "../src/vault/AdaptiveLPVault.sol";
 import "../src/adapters/UniswapV2Adapter.sol";
-import "../src/valuators/V2FairValueValuator.sol";
+import "../src/risk/V2Valuator.sol";
 import "./helpers/VaultTestHelper.sol";
 import "./helpers/VenueTestHelper.sol";
 import "./helpers/RebalanceTestHelper.sol";
@@ -23,7 +23,7 @@ contract RebalanceV2Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
     uint8 public decimals1 = 6;
     AdaptiveLPVault public vault;
     MockPriceOracle public oracle;
-    V2FairValueValuator public valuator;
+    V2Valuator public valuator;
 
     MockUniswapV2Pair public pair;
     MockUniswapV2Router public router;
@@ -40,8 +40,8 @@ contract RebalanceV2Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
 
         // deploy vault
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
 
@@ -63,7 +63,7 @@ contract RebalanceV2Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
         // set venue into vault
         vault.setVenue(V2_VENUE_ID, address(adapter), V2_LABEL, true);
 
-        valuator = new V2FairValueValuator(address(adapter));
+        valuator = new V2Valuator(address(adapter));
         vault.setVenueValuator(V2_VENUE_ID, address(valuator));
     }
 

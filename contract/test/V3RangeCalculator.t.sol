@@ -2,15 +2,15 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
-import "../src/strategies/V3TickCalculations.sol";
+import "../src/strategies/V3RangeCalculator.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockUniswapV3Pool.sol";
 
-contract V3TickCalculationsTest is Test {
+contract V3RangeCalculatorTest is Test {
     MockERC20 public token0;
     MockERC20 public token1;
     MockUniswapV3Pool public pool;
-    V3TickCalculations public calculations;
+    V3RangeCalculator public calculations;
 
     function setUp() public {
         token0 = new MockERC20("Token0", "TK0", 18);
@@ -18,7 +18,7 @@ contract V3TickCalculationsTest is Test {
         uint24 feeTier = 3000;  // 0.30% fee
         pool = new MockUniswapV3Pool(address(token0), address(token1), feeTier);
         pool.setSlot0FromTick(0);
-        calculations = new V3TickCalculations(address(pool));
+        calculations = new V3RangeCalculator(address(pool));
     }
 
     function test_CalculateTickRange_LowBucketBoundary() public {

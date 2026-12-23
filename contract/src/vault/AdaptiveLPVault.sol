@@ -9,14 +9,10 @@ import "@openzeppelin/contracts/access/Ownable2Step.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/utils/Pausable.sol";
 import "@openzeppelin/contracts/utils/math/Math.sol";
-import "./libraries/VaultMath.sol";
-import "./libraries/RebalanceTypes.sol";
-import "./interfaces/IVenueAdapter.sol";
-import "./interfaces/IPriceOracle.sol";
-import "./interfaces/IVolatilityOracle.sol";
-import "./interfaces/IRebalanceStrategy.sol";
-import "./interfaces/IVenueValuator.sol";
-import "./interfaces/IRedemptionManager.sol";
+import "../libraries/VaultMath.sol";
+import "../libraries/RebalanceTypes.sol";
+import {IVenueAdapter, IVenueValuator} from "../interfaces/IVenueAdapter.sol";
+import {IPriceOracle, IVolatilityOracle, IRebalanceStrategy, IRedemptionManager} from "../interfaces/ICoreInterfaces.sol";
 
 /// @title AdaptiveLPVault
 /// @notice Minimal two-asset vault that mints ERC20 shares against deposited assets.
@@ -484,9 +480,9 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
     constructor(
         string memory _name,
         string memory _symbol,
-        address _token0, 
-        address _token1, 
-        uint8 _decimals0, 
+        address _token0,
+        address _token1,
+        uint8 _decimals0,
         uint8 _decimals1
     ) ERC20(_name, _symbol) Ownable(msg.sender) {
         if (_token0 == address(0) || _token1 == address(0)) {
@@ -517,9 +513,9 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
     /// @param minShares Minimum acceptable shares minted to `receiver`.
     /// @return shares Amount of vault shares minted to `receiver`.
     function deposit(
-        uint256 amount0, 
-        uint256 amount1, 
-        address receiver, 
+        uint256 amount0,
+        uint256 amount1,
+        address receiver,
         uint256 minShares
     ) external whenNotPaused nonReentrant whenNoRedemptionProcessing returns (uint256 shares) {
         // Reject if both deposit amounts are zero.
@@ -542,7 +538,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
 
         // Convert the deposit amounts into a single base-denominated value using VaultMath.
         uint256 assetsToDeposit = VaultMath.getAssetsTotalValue(
-            amount0, price0, decimals0, 
+            amount0, price0, decimals0,
             amount1, price1, decimals1
         );
 
@@ -580,7 +576,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
         _mint(receiver, shares);
 
         emit Deposit(msg.sender, receiver, amount0, amount1, shares);
-    } 
+    }
 
     /// @notice Redeems vault shares using available idle token balances.
     /// @dev Values the redeemed shares using validated prices and pays them using the current idle token composition
@@ -1030,7 +1026,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
             }
 
             VenueConfig storage currentVenue = venues[_venueId];
-            if (venueLiquidity[_venueId] != 0 || 
+            if (venueLiquidity[_venueId] != 0 ||
                 (address(currentVenue.adapter) != address(0) && currentVenue.adapter.hasPosition())
             ) {
                 revert ActivePositionExists();
@@ -1112,7 +1108,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
     /// @return liquidity Venue liquidity amount reported by the adapter.
     function deployToVenue(
         uint256 venueId,
-        uint256 amount0, 
+        uint256 amount0,
         uint256 amount1,
         bytes calldata params
     ) external onlyOwner whenNotPaused nonReentrant returns (uint256 liquidity) {
@@ -1128,7 +1124,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
     /// @return amount1Out Raw token1 amount returned to the vault.
     function withdrawFromVenue(
         uint256 venueId,
-        uint256 liquidity, 
+        uint256 liquidity,
         bytes calldata params
     ) external onlyOwner nonReentrant whenNoRedemptionProcessing returns (
         uint256 amount0Out,
@@ -1579,7 +1575,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
     /// @notice Shared internal deploy flow for manual deploys and rebalance.
     function _deployToVenue(
         uint256 venueId,
-        uint256 amount0, 
+        uint256 amount0,
         uint256 amount1,
         bytes memory params
     ) internal returns (uint256 liquidity) {
@@ -1637,12 +1633,12 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
     ///      Delta rebalance harvests all venues first and passes false to avoid collecting the same owed tokens twice.
     ///      `params` is forwarded to the adapter as venue-specific exit constraints.
     function _withdrawFromVenue(
-        uint256 venueId, 
-        uint256 liquidity, 
+        uint256 venueId,
+        uint256 liquidity,
         bytes memory params,
         bool collectFeesBeforeRemove
     ) internal returns (
-        uint256 amount0Out, 
+        uint256 amount0Out,
         uint256 amount1Out
     ) {
         VenueConfig storage v = venues[venueId];
@@ -1668,7 +1664,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
     /// @notice Reverts if a rebalance plan contains duplicate venue ids.
     function _checkUniqueVenueIds(RebalanceTypes.RebalanceTarget[] memory targets) internal pure {
         uint256 length = targets.length;
-    
+
         if (length < 2) return;
         for (uint256 i = 0; i < length; i++) {
             uint256 preId = targets[i].venueId;
@@ -1890,8 +1886,8 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
             return (RebalanceGuardFailure.VALUATION_ORACLE_DEVIATION, 0);
         }
 
-        if (lastRebalance != 0 && 
-            rebalanceConfig.minCooldown != 0 && 
+        if (lastRebalance != 0 &&
+            rebalanceConfig.minCooldown != 0 &&
             block.timestamp < lastRebalance + rebalanceConfig.minCooldown
         ) {
             return (RebalanceGuardFailure.COOLDOWN_NOT_ELAPSED, 0);

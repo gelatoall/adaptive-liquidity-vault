@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/utils/math/Math.sol";
 import "../helpers/VenueTestHelper.sol";
-import "../../src/AdaptiveLPVault.sol";
+import "../../src/vault/AdaptiveLPVault.sol";
 import "../../src/adapters/UniswapV2Adapter.sol";
 import "../../src/adapters/UniswapV3Adapter.sol";
 import "../../src/libraries/RebalanceTypes.sol";
@@ -29,21 +29,21 @@ contract AdaptiveLPVaultHandler is VenueTestHelper {
     AdaptiveLPVault internal immutable vault;
     MockERC20 internal immutable token0;
     MockERC20 internal immutable token1;
-    
+
     MockUniswapV2Pair internal immutable pairV2;
     MockUniswapV2Router internal immutable routerV2;
     UniswapV2Adapter internal immutable adapterV2;
-    
+
     V3Venue internal v3Low;
     V3Venue internal v3Mid;
     V3Venue internal v3High;
-    
+
     address internal immutable vaultOwner;
     address[] internal actors;
-    
+
     int24 internal immutable tickLower;
     int24 internal immutable tickUpper;
-    
+
     uint256 public lastRebalanceSupplyBefore;
     uint256 public lastRebalanceSupplyAfter;
     uint256 public successfulRebalanceCount;
@@ -102,7 +102,7 @@ contract AdaptiveLPVaultHandler is VenueTestHelper {
     function redeem(uint256 actorSeed, uint256 sharesSeed) external {
         // Synchronous redeem only uses idle balances in the current vault design.
         if (_hasActiveVenuePosition()) return;
-        
+
         address actor = _actor(actorSeed);
         uint256 actorShares = vault.balanceOf(actor);
         if (actorShares == 0) return;
@@ -255,13 +255,13 @@ contract AdaptiveLPVaultHandler is VenueTestHelper {
         delete deployedAmounts[V3_MID_VENUE_ID];
         delete deployedAmounts[V3_HIGH_VENUE_ID];
     }
-    
+
     function _actor(uint256 actorSeed) internal view returns (address) {
         return actors[actorSeed % actors.length];
     }
 
     function _hasActiveVenuePosition() internal view returns (bool) {
-        return (adapterV2.hasPosition() || v3Low.adapter.hasPosition() 
+        return (adapterV2.hasPosition() || v3Low.adapter.hasPosition()
             || v3Mid.adapter.hasPosition() || v3High.adapter.hasPosition());
     }
 

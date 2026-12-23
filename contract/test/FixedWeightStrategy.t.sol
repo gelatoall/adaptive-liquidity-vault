@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
-import "../src/strategies/FixedWeightStrategy.sol";
+import "./helpers/FixedWeightStrategy.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockPriceOracle.sol";
 import "./helpers/VaultTestHelper.sol";
@@ -26,8 +26,8 @@ contract FixedWeightStrategyTest is Test, VaultTestHelper, VenueTestHelper {
         token1 = new MockERC20("token1", "T1", decimals1);
 
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             decimals0, decimals1
         );
 
@@ -53,7 +53,7 @@ contract FixedWeightStrategyTest is Test, VaultTestHelper, VenueTestHelper {
         RebalanceTypes.RebalanceTarget[] memory targets = strategy.buildTargets(address(vault), "");
 
         assertEq(targets.length, 4);
-        
+
         assertEq(targets[0].venueId, V2_VENUE_ID);
         assertEq(targets[0].amount0, 2.5 ether);
         assertEq(targets[0].amount1, 5e6);
@@ -86,12 +86,12 @@ contract FixedWeightStrategyTest is Test, VaultTestHelper, VenueTestHelper {
         strategy.setTargets(configs);
 
         RebalanceTypes.RebalanceTarget[] memory targets = strategy.buildTargets(address(vault), "");
-        
+
         assertEq(targets[0].amount0, 33);
         assertEq(targets[1].amount0, 33);
         assertEq(targets[2].amount0, 33);
         assertEq(targets[3].amount0, 1);
-        
+
         assertEq(targets[0].amount1, 33);
         assertEq(targets[1].amount1, 33);
         assertEq(targets[2].amount1, 33);

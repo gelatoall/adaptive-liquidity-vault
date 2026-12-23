@@ -5,14 +5,14 @@ import "forge-std/Test.sol";
 import "./helpers/VenueTestHelper.sol";
 import "../src/libraries/RebalanceTypes.sol";
 
-import "../src/AdaptiveLPVault.sol";
+import "../src/vault/AdaptiveLPVault.sol";
 import "../src/adapters/UniswapV2Adapter.sol";
-import "../src/valuators/V2FairValueValuator.sol";
-import "../src/oracles/V2TWAPOracle.sol";
+import "../src/risk/V2Valuator.sol";
+import {V2TWAPOracle} from "../src/oracles/TWAPOracle.sol";
 import "../src/adapters/UniswapV3Adapter.sol";
-import "../src/valuators/V3TwapPositionValuator.sol";
-import "../src/strategies/V3TickCalculations.sol";
-import "../src/redemption/RedemptionManager.sol";
+import "../src/risk/V3Valuator.sol";
+import "../src/strategies/V3RangeCalculator.sol";
+import "../src/vault/RedemptionManager.sol";
 
 interface IUniswapV2PairFork {
     function sync() external;
@@ -43,16 +43,16 @@ contract ForkTest is Test, VenueTestHelper {
     UniswapV2Adapter public v2Adapter;
     V2TWAPOracle public primaryV2Oracle;
     V2TWAPOracle public referenceV2Oracle;
-    V2FairValueValuator public v2Valuator;
+    V2Valuator public v2Valuator;
 
     UniswapV3Adapter public v3LowAdapter;
-    V3TwapPositionValuator public v3LowValuator;
+    V3Valuator public v3LowValuator;
     IUniswapV3Pool public v3LowPool;
     int24 public v3LowTickLower;
     int24 public v3LowTickUpper;
 
     UniswapV3Adapter public v3MidAdapter;
-    V3TwapPositionValuator public v3MidValuator;
+    V3Valuator public v3MidValuator;
     IUniswapV3Pool public v3MidPool;
     int24 public v3MidTickLower;
     int24 public v3MidTickUpper;
@@ -67,7 +67,7 @@ contract ForkTest is Test, VenueTestHelper {
         vault = new AdaptiveLPVault("Fork Adaptive LP Vault", "fALPV", WETH, USDC, 18, 6);
         redemptionManager = new RedemptionManager(address(vault));
         vault.setRedemptionManager(address(redemptionManager));
-        
+
         // 3. Deploy two distinct oracle contracts.
         primaryV2Oracle = new V2TWAPOracle(UNISWAP_V2_WETH_USDC_PAIR, WETH, USDC, TWAP_WINDOW);
         referenceV2Oracle = new V2TWAPOracle(UNISWAP_V2_WETH_USDC_PAIR, WETH, USDC, TWAP_WINDOW);
@@ -84,30 +84,30 @@ contract ForkTest is Test, VenueTestHelper {
         // Register v2 venue.
         vault.setVenue(V2_VENUE_ID, address(v2Adapter), V2_LABEL, true);
         // Configure valuation for the registered adapter.
-        v2Valuator = new V2FairValueValuator(address(v2Adapter));
+        v2Valuator = new V2Valuator(address(v2Adapter));
         vault.setVenueValuator(V2_VENUE_ID, address(v2Valuator));
 
-        // 5. Deploy V3 low. 
+        // 5. Deploy V3 low.
         // Configure the real WETH/USDC 0.05% V3 pool.
         address v3LowPoolAddress = IUniswapV3FactoryFork(UNISWAP_V3_FACTORY).getPool(WETH, USDC, V3_LOW_FEE);
         v3LowPool = IUniswapV3Pool(v3LowPoolAddress);
         // Build a spacing-aligned range around the current mainnet tick.
-        V3TickCalculations lowTickCalculations = new V3TickCalculations(v3LowPoolAddress);
+        V3RangeCalculator lowTickCalculations = new V3RangeCalculator(v3LowPoolAddress);
         (v3LowTickLower, v3LowTickUpper) = lowTickCalculations.calculateTickRange(0);
         v3LowAdapter = new UniswapV3Adapter(address(vault), WETH, USDC, NONFUNGIBLE_POSITION_MANAGER, address(v3LowPool), v3LowTickLower, v3LowTickUpper);
         vault.setVenue(V3_LOW_VENUE_ID, address(v3LowAdapter), V3_LOW_LABEL, true);
-        v3LowValuator = new V3TwapPositionValuator(address(v3LowAdapter), TWAP_WINDOW);
+        v3LowValuator = new V3Valuator(address(v3LowAdapter), TWAP_WINDOW);
         vault.setVenueValuator(V3_LOW_VENUE_ID, address(v3LowValuator));
 
-        // 6. Deploy V3 mid. 
+        // 6. Deploy V3 mid.
         address v3MidPoolAddress = IUniswapV3FactoryFork(UNISWAP_V3_FACTORY).getPool(WETH, USDC, V3_MID_FEE);
         // assertGt(v3)
         v3MidPool = IUniswapV3Pool(v3MidPoolAddress);
-        V3TickCalculations midTickCalculations = new V3TickCalculations(v3MidPoolAddress);
+        V3RangeCalculator midTickCalculations = new V3RangeCalculator(v3MidPoolAddress);
         (v3MidTickLower, v3MidTickUpper) = midTickCalculations.calculateTickRange(0);
         v3MidAdapter = new UniswapV3Adapter(address(vault), WETH, USDC, NONFUNGIBLE_POSITION_MANAGER, address(v3MidPool), v3MidTickLower, v3MidTickUpper);
         vault.setVenue(V3_MID_VENUE_ID, address(v3MidAdapter), V3_MID_LABEL, true);
-        v3MidValuator = new V3TwapPositionValuator(address(v3MidAdapter), TWAP_WINDOW);
+        v3MidValuator = new V3Valuator(address(v3MidAdapter), TWAP_WINDOW);
         vault.setVenueValuator(V3_MID_VENUE_ID, address(v3MidValuator));
     }
 
@@ -151,7 +151,7 @@ contract ForkTest is Test, VenueTestHelper {
         uint256 alice1Before = IERC20(USDC).balanceOf(alice);
         vm.prank(alice);
         (uint256 redeemed0, uint256 redeemed1) = vault.redeem(aliceShares, alice, alice, 0, 0);
-        
+
         assertGt(redeemed0, 0);
         assertGt(redeemed1, 0);
         assertEq(IERC20(WETH).balanceOf(alice), alice0Before + redeemed0);
@@ -238,7 +238,7 @@ contract ForkTest is Test, VenueTestHelper {
             amount0: target0,
             amount1: target1,
             params: v3Params
-        }); 
+        });
 
         AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](0);
         uint256 supplyBefore = vault.totalSupply(); // total vault shares
@@ -291,7 +291,7 @@ contract ForkTest is Test, VenueTestHelper {
             amount0: target0,
             amount1: target1,
             params: v3MidParams
-        }); 
+        });
 
         AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](0);
         uint256 supplyBefore = vault.totalSupply(); // total vault shares

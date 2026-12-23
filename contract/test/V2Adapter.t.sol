@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
 import "../src/adapters/UniswapV2Adapter.sol";
-import "../src/valuators/V2FairValueValuator.sol";
+import "../src/risk/V2Valuator.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockUniswapV2Pair.sol";
 import "./mocks/MockUniswapV2Router.sol";
@@ -19,7 +19,7 @@ contract BrokenUniswapV2Pair is IUniswapV2Pair {
     uint32 public blockTimeStampLast;
 
     uint256 public price0CumulativeLast;
-    uint256 public price1CumulativeLast;  
+    uint256 public price1CumulativeLast;
 
     mapping(address => uint256) internal _balances;
 
@@ -99,7 +99,7 @@ contract V2AdapterTest is Test {
         assertEq(address(adapter.router()), address(router), "Router address mismatch");
         assertEq(address(adapter.pair()), address(pair), "Pair address mismatch");
     }
-    
+
     /// @notice Verifies constructor input validation rejects zero addresses.
     function test_Constructor_RevertsWhenAddressIsZero() public {
         vm.expectRevert(UniswapV2Adapter.ZeroAddress.selector);
@@ -116,7 +116,7 @@ contract V2AdapterTest is Test {
     function test_Constructor_RevertsWhenPairTokensDoNotMatch() public {
         // Create a "wrong" token
         MockERC20 wrongToken = new MockERC20("Wrong", "WRG", 18);
-        
+
         // Create a pair that doesn't match our token0/token1
         MockUniswapV2Pair wrongPair = new MockUniswapV2Pair(address(token0), address(wrongToken));
 
@@ -137,13 +137,13 @@ contract V2AdapterTest is Test {
         assertEq(fees0, 0);
         assertEq(fees1, 0);
     }
-  
+
     /// @notice Verifies `hasPosition` returns false when the adapter holds no LP tokens.
     function test_HasPosition_ReturnsFalseWhenLpBalanceIsZero() public {
         bool hasPos = adapter.hasPosition();
         assertFalse(hasPos, "Should not have position when LP balance is 0");
     }
-    
+
     /// @notice Verifies `hasPosition` returns true when the adapter holds LP tokens.
     function test_HasPosition_ReturnsTrueWhenLpBalanceIsNonZero() public {
         pair.mintLp(address(adapter), 100 ether);
@@ -163,8 +163,8 @@ contract V2AdapterTest is Test {
         // --- LP Token Distribution ---
         // Mint 150 LP tokens to an external address to dilute the pool's total supply
         pair.mintLp(address(0x123), 150 ether);
-        
-        // Mint 50 LP tokens to the adapter. 
+
+        // Mint 50 LP tokens to the adapter.
         // Total Supply = 150 + 50 = 200. Adapter share = 50/200 = 25%.
         uint256 adapterLp = 50 ether;
         pair.mintLp(address(adapter), adapterLp);
@@ -196,10 +196,10 @@ contract V2AdapterTest is Test {
         // In Foundry, deploying tokens in a certain order or using vm.addr() can achieve this
         MockERC20 tokenA = new MockERC20("TokenA", "TKA", 18);
         MockERC20 tokenB = new MockERC20("TokenB", "TKB", 18);
-        
+
         MockERC20 tLow;  // The one with the smaller address
         MockERC20 tHigh; // The one with the larger address
-        
+
         if (address(tokenA) < address(tokenB)) {
             tLow = tokenA;
             tHigh = tokenB;
@@ -212,7 +212,7 @@ contract V2AdapterTest is Test {
         // Tell the adapter: our primary token0 is tHigh, and token1 is tLow
         // But the Uniswap Pair will internally treat tLow as token0 (because it's smaller)
         MockUniswapV2Pair reversedPair = new MockUniswapV2Pair(address(tLow), address(tHigh));
-        
+
         UniswapV2Adapter reversedAdapter = new UniswapV2Adapter(
             vault,
             address(tHigh), // Adapter's token0
@@ -328,7 +328,7 @@ contract V2AdapterTest is Test {
 
         vm.prank(vault);
         (uint256 actual0, uint256 actual1) = adapter.removeLiquidity(liquidity, params);
-        
+
         assertEq(actual0, amount0Out);
         assertEq(actual1, amount1Out);
 
@@ -352,7 +352,7 @@ contract V2AdapterTest is Test {
 
     /// @notice Verifies liquidity removal cannot exceed the adapter's LP balance.
     function test_RemoveLiquidity_RevertsWhenLiquidityExceedsLpBalance() public {
-        uint256 adapterLp = 10 ether; 
+        uint256 adapterLp = 10 ether;
         uint256 liquidity = 50 ether;
         pair.mintLp(address(adapter), adapterLp);
         vm.expectRevert(UniswapV2Adapter.InsufficientLpBalance.selector);
@@ -469,7 +469,7 @@ contract V2AdapterTest is Test {
 
     /// @notice Verifies reserve-ratio manipulation does not change fair LP value when the reserve product is unchanged.
     function test_FairValueValuator_IgnoresReserveRatioManipulation() public {
-        V2FairValueValuator valuator = new V2FairValueValuator(address(adapter));
+        V2Valuator valuator = new V2Valuator(address(adapter));
 
         // Adapter owns the entire mocked LP supply.
         pair.mintLp(address(adapter), 100 ether);

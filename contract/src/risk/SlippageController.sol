@@ -3,14 +3,14 @@ pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/access/Ownable2Step.sol";
-import "../interfaces/ISlippageController.sol";
-import "../interfaces/IUniswapV3Pool.sol";
+import {ISlippageController} from "../interfaces/ICoreInterfaces.sol";
+import {IUniswapV3Pool} from "../interfaces/IUniswapV3.sol";
 import "../libraries/RebalanceTypes.sol";
-import "../libraries/V3TwapLib.sol";
+import "../libraries/UniswapV3Math.sol";
 import "../adapters/UniswapV3Adapter.sol";
 
 /// @notice Computes min amounts and blocks execution when V3 spot price deviates too far from TWAP.
-contract TwapSlippageController is ISlippageController, Ownable2Step {
+contract SlippageController is ISlippageController, Ownable2Step {
     /// @notice V3 adapter configured for each venue id.
     mapping(uint256 => address) public override venueAdapters;
 
@@ -51,8 +51,8 @@ contract TwapSlippageController is ISlippageController, Ownable2Step {
 
     /// @inheritdoc ISlippageController
     function calculateMinAmounts(
-        uint256 targetVenueId, 
-        uint256 amount0, 
+        uint256 targetVenueId,
+        uint256 amount0,
         uint256 amount1,
         SlippageParams calldata params
     ) external view returns (uint256 minAmount0, uint256 minAmount1) {

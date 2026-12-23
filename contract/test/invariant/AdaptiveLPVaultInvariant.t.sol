@@ -4,11 +4,11 @@ pragma solidity ^0.8.28;
 import "forge-std/Test.sol";
 import "forge-std/StdInvariant.sol";
 
-import "../../src/AdaptiveLPVault.sol";
+import "../../src/vault/AdaptiveLPVault.sol";
 import "../../src/adapters/UniswapV2Adapter.sol";
 import "../../src/adapters/UniswapV3Adapter.sol";
-import "../../src/valuators/V2FairValueValuator.sol";
-import "../../src/valuators/V3TwapPositionValuator.sol";
+import "../../src/risk/V2Valuator.sol";
+import "../../src/risk/V3Valuator.sol";
 
 import "../mocks/MockERC20.sol";
 import "../mocks/MockPriceOracle.sol";
@@ -28,7 +28,7 @@ contract AdaptiveLPVaultInvariantTest is StdInvariant, Test, VaultTestHelper, Ve
     uint32 internal constant TWAP_WINDOW = 1800;
     int24 internal constant TICK_LOWER = -600;
     int24 internal constant TICK_UPPER = 600;
-    
+
     AdaptiveLPVault internal vault;
     MockERC20 internal token0;
     MockERC20 internal token1;
@@ -37,22 +37,22 @@ contract AdaptiveLPVaultInvariantTest is StdInvariant, Test, VaultTestHelper, Ve
     MockUniswapV2Pair internal pairV2;
     MockUniswapV2Router internal routerV2;
     UniswapV2Adapter internal adapterV2;
-    V2FairValueValuator internal valuatorV2;
+    V2Valuator internal valuatorV2;
 
     MockUniswapV3Pool internal poolV3Low;
     MockNonfungiblePositionManager internal positionManagerV3Low;
     UniswapV3Adapter internal adapterV3Low;
-    V3TwapPositionValuator internal valuatorV3Low;
+    V3Valuator internal valuatorV3Low;
 
     MockUniswapV3Pool internal poolV3Mid;
     MockNonfungiblePositionManager internal positionManagerV3Mid;
     UniswapV3Adapter internal adapterV3Mid;
-    V3TwapPositionValuator internal valuatorV3Mid;
+    V3Valuator internal valuatorV3Mid;
 
     MockUniswapV3Pool internal poolV3High;
     MockNonfungiblePositionManager internal positionManagerV3High;
     UniswapV3Adapter internal adapterV3High;
-    V3TwapPositionValuator internal valuatorV3High;
+    V3Valuator internal valuatorV3High;
 
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");
@@ -65,8 +65,8 @@ contract AdaptiveLPVaultInvariantTest is StdInvariant, Test, VaultTestHelper, Ve
         token1 = new MockERC20("Token1", "TK1", DECIMALS1);
 
         vault = new AdaptiveLPVault(
-            "Adaptive LP Vault", "ALPV", 
-            address(token0), address(token1), 
+            "Adaptive LP Vault", "ALPV",
+            address(token0), address(token1),
             DECIMALS0, DECIMALS1
         );
 
@@ -91,7 +91,7 @@ contract AdaptiveLPVaultInvariantTest is StdInvariant, Test, VaultTestHelper, Ve
         poolV3Low.setTwapTick(0);
         positionManagerV3Low = new MockNonfungiblePositionManager();
         adapterV3Low = new UniswapV3Adapter(
-            address(vault), 
+            address(vault),
             address(token0),
             address(token1),
             address(positionManagerV3Low),
@@ -106,7 +106,7 @@ contract AdaptiveLPVaultInvariantTest is StdInvariant, Test, VaultTestHelper, Ve
         poolV3Mid.setTwapTick(0);
         positionManagerV3Mid = new MockNonfungiblePositionManager();
         adapterV3Mid = new UniswapV3Adapter(
-            address(vault), 
+            address(vault),
             address(token0),
             address(token1),
             address(positionManagerV3Mid),
@@ -121,7 +121,7 @@ contract AdaptiveLPVaultInvariantTest is StdInvariant, Test, VaultTestHelper, Ve
         poolV3High.setTwapTick(0);
         positionManagerV3High = new MockNonfungiblePositionManager();
         adapterV3High = new UniswapV3Adapter(
-            address(vault), 
+            address(vault),
             address(token0),
             address(token1),
             address(positionManagerV3High),
@@ -133,19 +133,19 @@ contract AdaptiveLPVaultInvariantTest is StdInvariant, Test, VaultTestHelper, Ve
         vm.warp(block.timestamp + TWAP_WINDOW);
 
         vault.setVenue(V2_VENUE_ID, address(adapterV2), V2_LABEL, true);
-        valuatorV2 = new V2FairValueValuator(address(adapterV2));
+        valuatorV2 = new V2Valuator(address(adapterV2));
         vault.setVenueValuator(V2_VENUE_ID, address(valuatorV2));
 
         vault.setVenue(V3_LOW_VENUE_ID, address(adapterV3Low), V3_LOW_LABEL, true);
-        valuatorV3Low = new V3TwapPositionValuator(address(adapterV3Low), TWAP_WINDOW);
+        valuatorV3Low = new V3Valuator(address(adapterV3Low), TWAP_WINDOW);
         vault.setVenueValuator(V3_LOW_VENUE_ID, address(valuatorV3Low));
 
         vault.setVenue(V3_MID_VENUE_ID, address(adapterV3Mid), V3_MID_LABEL, true);
-        valuatorV3Mid = new V3TwapPositionValuator(address(adapterV3Mid), TWAP_WINDOW);
+        valuatorV3Mid = new V3Valuator(address(adapterV3Mid), TWAP_WINDOW);
         vault.setVenueValuator(V3_MID_VENUE_ID, address(valuatorV3Mid));
 
         vault.setVenue(V3_HIGH_VENUE_ID, address(adapterV3High), V3_HIGH_LABEL, true);
-        valuatorV3High = new V3TwapPositionValuator(address(adapterV3High), TWAP_WINDOW);
+        valuatorV3High = new V3Valuator(address(adapterV3High), TWAP_WINDOW);
         vault.setVenueValuator(V3_HIGH_VENUE_ID, address(valuatorV3High));
 
         AdaptiveLPVaultHandler.V3Venue memory v3Low = AdaptiveLPVaultHandler.V3Venue({
@@ -170,7 +170,7 @@ contract AdaptiveLPVaultInvariantTest is StdInvariant, Test, VaultTestHelper, Ve
                 positionManager: positionManagerV3High,
                 adapter: adapterV3High
             });
-        
+
         address[] memory actors = new address[](3);
         actors[0] = alice;
         actors[1] = bob;

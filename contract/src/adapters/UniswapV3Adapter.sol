@@ -3,11 +3,9 @@ pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "../libraries/v3/TickMath.sol";
-import "../libraries/v3/LiquidityAmounts.sol";
+import "../libraries/UniswapV3Math.sol";
 import "../interfaces/IVenueAdapter.sol";
-import "../interfaces/INonfungiblePositionManager.sol";
-import "../interfaces/IUniswapV3Pool.sol";
+import {IUniswapV3Pool, INonfungiblePositionManager} from "../interfaces/IUniswapV3.sol";
 
 /// @title Uniswap V3 adapter
 /// @notice Minimal venue adapter that manages a single Uniswap V3 position for one vault.
@@ -27,7 +25,7 @@ contract UniswapV3Adapter is IVenueAdapter {
     IERC20 public immutable token1;
 
     /// @notice Uniswap V3 position manager used to mint, increase, decrease, collect, and burn the NFT position.
-    INonfungiblePositionManager public immutable positionManager; 
+    INonfungiblePositionManager public immutable positionManager;
     /// @notice Target Uniswap V3 pool for this adapter.
     IUniswapV3Pool public immutable pool;
 
@@ -151,7 +149,7 @@ contract UniswapV3Adapter is IVenueAdapter {
             revert ZeroAddress();
         }
 
-        // assign immutables 
+        // assign immutables
         vault = _vault;
         token0 = IERC20(_token0);
         token1 = IERC20(_token1);
@@ -205,11 +203,11 @@ contract UniswapV3Adapter is IVenueAdapter {
     /// @return amount1 Vault token 1 withdrawn from the position.
     /// @dev Decreases liquidity first, then collects owed amounts, then cleans up an empty position if possible.
     function removeLiquidity(
-        uint256 liquidity, 
+        uint256 liquidity,
         bytes calldata params
     ) external override onlyVault returns (uint256 amount0, uint256 amount1) {
         if (liquidity == 0) revert ZeroLiquidity();
-        
+
         if (tokenId == 0) revert NoPosition();
 
         (,, uint128 currentLiquidity,,) = _getPositionMetadata(tokenId);
@@ -220,9 +218,9 @@ contract UniswapV3Adapter is IVenueAdapter {
 
         LiquidityParams memory p = _decodeLiquidityParams(params);
         (uint256 poolAmount0Min, uint256 poolAmount1Min) = _mapTokenAmounts(
-            address(token0), 
-            address(token1), 
-            p.amount0Min, 
+            address(token0),
+            address(token1),
+            p.amount0Min,
             p.amount1Min
         );
         INonfungiblePositionManager.DecreaseLiquidityParams memory decreaseLqParams = INonfungiblePositionManager.DecreaseLiquidityParams({
@@ -234,11 +232,11 @@ contract UniswapV3Adapter is IVenueAdapter {
         });
 
         positionManager.decreaseLiquidity(decreaseLqParams);
-        
+
         (amount0, amount1) = _collectAndTransfer();
 
         _cleanupEmptyPosition();
-    
+
         emit LiquidityRemoved(msg.sender, liquidity, amount0, amount1);
     }
 
@@ -251,7 +249,7 @@ contract UniswapV3Adapter is IVenueAdapter {
         if (!_hasActivePosition(tokenId)) revert NoPosition();
 
         (fees0, fees1) = _collectAndTransfer();
-        
+
         _cleanupEmptyPosition();
 
         emit FeesCollected(msg.sender, fees0, fees1);
@@ -370,8 +368,8 @@ contract UniswapV3Adapter is IVenueAdapter {
     /// @return amount0 Amount mapped to the lower-address token.
     /// @return amount1 Amount mapped to the higher-address token.
     function _mapTokenAmounts(
-        address tokenA, address tokenB, 
-        uint256 amountA, uint256 amountB 
+        address tokenA, address tokenB,
+        uint256 amountA, uint256 amountB
     ) internal pure returns(
         uint256 amount0, uint256 amount1
     ) {
@@ -392,8 +390,8 @@ contract UniswapV3Adapter is IVenueAdapter {
     function _getPositionMetadata(uint256 _tokenId) internal view returns (
         int24 positionTickLower,
         int24 positionTickUpper,
-        uint128 liquidity, 
-        uint128 tokensOwed0, 
+        uint128 liquidity,
+        uint128 tokensOwed0,
         uint128 tokensOwed1
     ) {
         (,,,,, positionTickLower, positionTickUpper, liquidity,,, tokensOwed0, tokensOwed1) = positionManager.positions(_tokenId);
@@ -417,7 +415,7 @@ contract UniswapV3Adapter is IVenueAdapter {
         (,, uint128 liquidity, uint128 tokensOwed0, uint128 tokensOwed1) = _getPositionMetadata(tokenId);
         if (liquidity == 0 && tokensOwed0 == 0 && tokensOwed1 == 0) {
             positionManager.burn(tokenId);
-            tokenId = 0;    
+            tokenId = 0;
         }
     }
 
@@ -435,7 +433,7 @@ contract UniswapV3Adapter is IVenueAdapter {
         (uint256 collected0, uint256 collected1) = positionManager.collect(collectParams);
 
         (amount0, amount1) = _mapTokenAmounts(address(token0), address(token1), collected0, collected1);
-        
+
         // adapter -> vault
         if (amount0 > 0) {
             token0.safeTransfer(vault, amount0);
@@ -461,12 +459,12 @@ contract UniswapV3Adapter is IVenueAdapter {
 
         // map vault token order -> pool token order
         AddLiquidityContext memory ctx = _buildAddLiquidityContext(
-            amount0, amount1, 
-            p.amount0Min, p.amount1Min, 
+            amount0, amount1,
+            p.amount0Min, p.amount1Min,
             p.deadline,
             p.tickLower, p.tickUpper
         );
-        
+
         // approve positionManager using pool-ordered tokens and amounts
         IERC20 poolToken0 = IERC20(ctx.poolToken0);
         IERC20 poolToken1 = IERC20(ctx.poolToken1);
@@ -474,11 +472,11 @@ contract UniswapV3Adapter is IVenueAdapter {
         poolToken1.forceApprove(address(positionManager), ctx.poolAmount1Desired);
 
         uint256 poolAmount0Used;
-        uint256 poolAmount1Used;       
+        uint256 poolAmount1Used;
         (liquidity, poolAmount0Used, poolAmount1Used) = _executeAddLiquidity(ctx);
 
         (uint256 vaultAmount0Used, uint256 vaultAmount1Used) = _mapTokenAmounts(
-            address(token0), address(token1), poolAmount0Used, poolAmount1Used); 
+            address(token0), address(token1), poolAmount0Used, poolAmount1Used);
 
         _refundDust(amount0, amount1, vaultAmount0Used, vaultAmount1Used);
 
@@ -548,8 +546,8 @@ contract UniswapV3Adapter is IVenueAdapter {
     /// @return amount0Used Amount of pool token 0 used.
     /// @return amount1Used Amount of pool token 1 used.
     function _mintPosition(AddLiquidityContext memory ctx) internal returns (
-        uint256 liquidity, 
-        uint256 amount0Used, 
+        uint256 liquidity,
+        uint256 amount0Used,
         uint256 amount1Used
     ){
         INonfungiblePositionManager.MintParams memory mintParams = INonfungiblePositionManager.MintParams({
@@ -565,7 +563,7 @@ contract UniswapV3Adapter is IVenueAdapter {
             recipient: address(this),
             deadline: ctx.deadline
         });
-        (tokenId, liquidity, amount0Used, amount1Used) = positionManager.mint(mintParams);         
+        (tokenId, liquidity, amount0Used, amount1Used) = positionManager.mint(mintParams);
     }
 
     function _validateCurrentPositionTicks(int24 expectedTickLower, int24 expectedTickUpper) internal view {
@@ -580,8 +578,8 @@ contract UniswapV3Adapter is IVenueAdapter {
     /// @return amount0Used Amount of pool token 0 used.
     /// @return amount1Used Amount of pool token 1 used.
     function _increasePosition(uint256 _tokenId, AddLiquidityContext memory ctx) internal returns (
-        uint256 liquidity, 
-        uint256 amount0Used, 
+        uint256 liquidity,
+        uint256 amount0Used,
         uint256 amount1Used
     ) {
         INonfungiblePositionManager.IncreaseLiquidityParams memory increaseLqPramas = INonfungiblePositionManager.IncreaseLiquidityParams({
@@ -590,7 +588,7 @@ contract UniswapV3Adapter is IVenueAdapter {
             amount1Desired: ctx.poolAmount1Desired,
             amount0Min: ctx.poolAmount0Min,
             amount1Min: ctx.poolAmount1Min,
-            deadline: ctx.deadline        
+            deadline: ctx.deadline
         });
         (liquidity, amount0Used, amount1Used) = positionManager.increaseLiquidity(increaseLqPramas);
     }
@@ -601,13 +599,13 @@ contract UniswapV3Adapter is IVenueAdapter {
     /// @param amount0Used Vault token 0 amount actually consumed.
     /// @param amount1Used Vault token 1 amount actually consumed.
     function _refundDust(
-        uint256 amount0, uint256 amount1, 
+        uint256 amount0, uint256 amount1,
         uint256 amount0Used, uint256 amount1Used
     ) internal {
         // compute dust
         uint256 dust0 = amount0 - amount0Used;
         uint256 dust1 = amount1 - amount1Used;
-    
+
         // transfer dust back to vault
         if (dust0 > 0) {
             token0.safeTransfer(vault, dust0);

@@ -3,9 +3,9 @@ pragma solidity ^0.8.28;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/access/Ownable2Step.sol";
-import "../AdaptiveLPVault.sol";
-import "../interfaces/IRebalanceStrategy.sol";
-import "../libraries/RebalanceTypes.sol";
+import "../../src/vault/AdaptiveLPVault.sol";
+import {IRebalanceStrategy} from "../../src/interfaces/ICoreInterfaces.sol";
+import "../../src/libraries/RebalanceTypes.sol";
 
 /// @notice Builds rebalance targets by splitting total vault underlying by fixed venue weights.
 contract FixedWeightStrategy is IRebalanceStrategy, Ownable2Step {
@@ -39,7 +39,7 @@ contract FixedWeightStrategy is IRebalanceStrategy, Ownable2Step {
     ///      When weights total 10_000 bps, the final target receives rounding dust; otherwise
     ///      unallocated underlying remains idle.
     function buildTargets(
-        address vault, 
+        address vault,
         bytes calldata
     ) external view returns (RebalanceTypes.RebalanceTarget[] memory targets) {
         if (vault == address(0)) revert ZeroAddress();

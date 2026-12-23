@@ -3,8 +3,7 @@ pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
 import "../src/adapters/UniswapV3Adapter.sol";
-import "../src/libraries/v3/TickMath.sol";
-import "../src/libraries/v3/LiquidityAmounts.sol";
+import "../src/libraries/UniswapV3Math.sol";
 import "./mocks/MockERC20.sol";
 import "./mocks/MockUniswapV3Pool.sol";
 import "./mocks/MockNonfungiblePositionManager.sol";
@@ -60,7 +59,7 @@ contract V3AdapterTest is Test, VenueTestHelper {
         (uint256 mintPoolAmount0Used, uint256 mintPoolAmount1Used) = _mapPoolAmounts(
             token0,
             token1,
-            mintAmount0Used, 
+            mintAmount0Used,
             mintAmount1Used
         );
 
@@ -70,8 +69,8 @@ contract V3AdapterTest is Test, VenueTestHelper {
 
         positionManager.setNextMintResult(mintLiquidity, mintPoolAmount0Used, mintPoolAmount1Used);
         liquidity = adapter.addLiquidity(
-            mintAmount0, 
-            mintAmount1, 
+            mintAmount0,
+            mintAmount1,
             _liquidityParams(0, 0, block.timestamp + 1, paramsTickLower, paramsTickUpper)
         );
         vm.stopPrank();
@@ -169,7 +168,7 @@ contract V3AdapterTest is Test, VenueTestHelper {
 
         assertEq(token0.balanceOf(vault), vault0Before - amount0Used);
         assertEq(token1.balanceOf(vault), vault1Before - amount1Used);
-        
+
         assertEq(token0.allowance(address(adapter), address(positionManager)), 0);
         assertEq(token1.allowance(address(adapter), address(positionManager)), 0);
 
@@ -226,21 +225,21 @@ contract V3AdapterTest is Test, VenueTestHelper {
         token1.mint(vault, mintAmount1 + increaseAmount1);
 
         (uint256 mintPoolAmount0Used, uint256 mintPoolAmount1Used) = _mapPoolAmounts(
-            token0, 
-            token1, 
-            mintAmount0Used, 
+            token0,
+            token1,
+            mintAmount0Used,
             mintAmount1Used
         );
         (uint256 increasePoolAmount0Used, uint256 increasePoolAmount1Used) = _mapPoolAmounts(
-            token0, 
-            token1, 
-            increaseAmount0Used, 
+            token0,
+            token1,
+            increaseAmount0Used,
             increaseAmount1Used
         );
         (uint256 poolAmount0Min, uint256 poolAmount1Min) = _mapPoolAmounts(
-            token0, 
-            token1, 
-            amount0Min, 
+            token0,
+            token1,
+            amount0Min,
             amount1Min
         );
 
@@ -250,8 +249,8 @@ contract V3AdapterTest is Test, VenueTestHelper {
 
         positionManager.setNextMintResult(mintLiquidity, mintPoolAmount0Used, mintPoolAmount1Used);
         uint256 firstLiquidity = adapter.addLiquidity(
-            mintAmount0, 
-            mintAmount1, 
+            mintAmount0,
+            mintAmount1,
             _liquidityParams(0, 0, block.timestamp + 1, tickLower, tickUpper)
         );
         uint256 tokenIdBefore = adapter.tokenId();
@@ -260,8 +259,8 @@ contract V3AdapterTest is Test, VenueTestHelper {
 
         positionManager.setNextIncreaseResult(increaseLiquidity, increasePoolAmount0Used, increasePoolAmount1Used);
         uint256 secondLiquidity = adapter.addLiquidity(
-            increaseAmount0, 
-            increaseAmount1, 
+            increaseAmount0,
+            increaseAmount1,
             params
         );
         uint256 tokenIdAfter = adapter.tokenId();
@@ -304,15 +303,15 @@ contract V3AdapterTest is Test, VenueTestHelper {
         uint256 vault1BeforeDecrease = token1.balanceOf(vault);
 
         (uint256 decreasePoolAmount0Out, uint256 decreasePoolAmount1Out) = _mapPoolAmounts(
-            token0, 
-            token1, 
+            token0,
+            token1,
             expectedVaultAmount0Out,
             expectedVaultAmount1Out
         );
         (uint256 poolAmount0Min, uint256 poolAmount1Min) = _mapPoolAmounts(
-            token0, 
-            token1, 
-            amount0Min, 
+            token0,
+            token1,
+            amount0Min,
             amount1Min
         );
 
@@ -337,7 +336,7 @@ contract V3AdapterTest is Test, VenueTestHelper {
         uint256 mintAmount0 = 1 ether;
         uint256 mintAmount1 = 2000e6;
         uint128 mintLiquidity = 1234;
-        
+
         uint256 removeLiquidityAmount = 400;
         uint256 expectedVaultAmount0Out = 0.1 ether;
         uint256 expectedVaultAmount1Out = 200e6;
@@ -348,14 +347,14 @@ contract V3AdapterTest is Test, VenueTestHelper {
         uint256 vault1BeforeDecrease = token1.balanceOf(vault);
 
         (uint256 decreasePoolAmount0Out, uint256 decreasePoolAmount1Out) = _mapPoolAmounts(
-            token0, 
-            token1, 
+            token0,
+            token1,
             expectedVaultAmount0Out,
             expectedVaultAmount1Out
         );
 
         positionManager.setNextDecreaseResult(decreasePoolAmount0Out, decreasePoolAmount1Out);
-        
+
         vm.prank(vault);
         (uint256 amount0, uint256 amount1) = adapter.removeLiquidity(removeLiquidityAmount, "");
 
@@ -381,7 +380,7 @@ contract V3AdapterTest is Test, VenueTestHelper {
 
         (uint256 feePoolAmount0, uint256 feePoolAmount1) = _mapPoolAmounts(token0, token1, fee0, fee1);
         positionManager.addFees(adapter.tokenId(), uint128(feePoolAmount0), uint128(feePoolAmount1));
-        
+
         vm.prank(vault);
         (uint256 collected0, uint256 collected1) = adapter.collectFees();
 
@@ -410,7 +409,7 @@ contract V3AdapterTest is Test, VenueTestHelper {
 
         vm.prank(vault);
         (uint256 collected0, uint256 collected1) = adapter.collectFees();
-        
+
         assertEq(collected0, fee0);
         assertEq(collected1, fee1);
         assertEq(token0.balanceOf(vault), fee0);
@@ -434,13 +433,13 @@ contract V3AdapterTest is Test, VenueTestHelper {
         uint256 expectedVaultAmount1Out = 500e6;
 
         (uint256 decreasePoolAmount0Out, uint256 decreasePoolAmount1Out) = _mapPoolAmounts(
-            token0, 
-            token1, 
+            token0,
+            token1,
             expectedVaultAmount0Out,
             expectedVaultAmount1Out
         );
         positionManager.setNextDecreaseResult(decreasePoolAmount0Out, decreasePoolAmount1Out);
-        
+
         vm.prank(vault);
         adapter.removeLiquidity(mintLiquidity, "");
 
@@ -500,9 +499,9 @@ contract V3AdapterTest is Test, VenueTestHelper {
         uint160 sqrtRatioUpperX96 = TickMath.getSqrtRatioAtTick(tickUpper);
 
         (uint256 principalPool0, uint256 principalPool1) = LiquidityAmounts.getAmountsForLiquidity(
-            sqrtPriceX96, 
-            sqrtRatioLowerX96, 
-            sqrtRatioUpperX96, 
+            sqrtPriceX96,
+            sqrtRatioLowerX96,
+            sqrtRatioUpperX96,
             mintLiquidity
         );
 
@@ -556,9 +555,9 @@ contract V3AdapterTest is Test, VenueTestHelper {
         uint160 sqrtRatioUpperX96 = TickMath.getSqrtRatioAtTick(customTickUpper);
 
         (uint256 poolAmount0, uint256 poolAmount1) = LiquidityAmounts.getAmountsForLiquidity(
-            sqrtPriceX96, 
-            sqrtRatioLowerX96, 
-            sqrtRatioUpperX96, 
+            sqrtPriceX96,
+            sqrtRatioLowerX96,
+            sqrtRatioUpperX96,
             mintLiquidity
         );
 
