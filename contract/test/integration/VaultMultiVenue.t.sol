@@ -101,6 +101,33 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         (,,,,,, status) = redemptionManager.redeemRequests(requestId);
     }
 
+    /// @dev Mock liquidity of 11 (V2) and 10 (V3) sets the threshold at 2e18 shares.
+    function _seedV2AndV3WithSmallLiquidity() internal {
+        _mintAndDeposit(token0, token1, vault, alice, 10 ether, 10e6);
+
+        uint256 v2Amount0 = 6 ether;
+        uint256 v2Amount1 = 6e6;
+        uint256 v3Amount0 = 4 ether;
+        uint256 v3Amount1 = 4e6;
+
+        _deployVaultToV2(vault, routerV2, V2_VENUE_ID, v2Amount0, v2Amount1, v2Amount0, v2Amount1, 11);
+        pairV2.setReserves(uint112(v2Amount0), uint112(v2Amount1));
+
+        // Use fixed V3 liquidity to test rounding boundaries.
+        (uint256 poolAmount0, uint256 poolAmount1) = _mapPoolAmounts(token0, token1, v3Amount0, v3Amount1);
+        positionManagerV3Low.setNextMintResult(10, poolAmount0, poolAmount1);
+        vault.deployToVenue(
+            V3_LOW_VENUE_ID,
+            v3Amount0,
+            v3Amount1,
+            _defaultV3Params(tickLower, tickUpper)
+        );
+
+        assertEq(vault.totalSupply(), 20 ether);
+        assertEq(vault.venueLiquidity(V2_VENUE_ID), 11);
+        assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), 10);
+    }
+
     /// @notice Verifies the full Uniswap venue set uses one V2 adapter plus one V3 adapter per fee tier.
     function test_SetVenue_RegistersFullUniswapVenueSet() public {
         // deploy V3 mid venue
@@ -295,6 +322,78 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         assertTrue(adapterV3Low.hasPosition());
         assertEq(adapterV3Low.tokenId(), 1);
+    }
+
+    /// @notice Rejects dust requests and accepts the exact minimum.
+    function test_AsyncRedeem_RejectsDustBeforeEscrowAndAcceptsExactMinimum() public {
+        _seedV2AndV3WithSmallLiquidity();
+
+        uint256 deadline = block.timestamp + 1 hours;
+
+        vm.startPrank(alice);
+        vault.approve(address(redemptionManager), type(uint256).max);
+
+        // Just below the threshold, only V3 rounds to zero.
+        vm.expectRevert(RedemptionManager.RedeemLiquidityTooSmall.selector);
+        redemptionManager.requestRedeem(2 ether - 1, alice, deadline);
+
+        // At the threshold both venues contribute one unit.
+        uint256 requestId = redemptionManager.requestRedeem(2 ether, alice, deadline);
+
+        vm.stopPrank();
+
+        assertEq(redemptionManager.redeemQueueHead(), requestId);
+        assertEq(redemptionManager.totalPendingRedeemShares(), 2 ether);
+        assertEq(vault.balanceOf(address(redemptionManager)), 2 ether);
+    }
+
+    /// @notice Verifies that an invalid queue head is refunded without blocking the next request.
+    function test_AsyncRedeem_RefundsNewlyInvalidHeadAndPreservesNextRequest() public {
+        _seedV2AndV3WithSmallLiquidity();
+
+        uint256 deadline = block.timestamp + 1 hours;
+
+        vm.startPrank(alice);
+        vault.transfer(bob, 6 ether);
+        uint256 aliceSharesBefore = vault.balanceOf(alice);
+        vault.approve(address(redemptionManager), 2 ether);
+        uint256 aliceId = redemptionManager.requestRedeem(2 ether, bob, deadline);
+        vm.stopPrank();
+
+        vm.startPrank(bob);
+        vault.approve(address(redemptionManager), 6 ether);
+        uint256 bobId = redemptionManager.requestRedeem(6 ether, bob, deadline);
+        vm.stopPrank();
+
+        // Reduce V2 liquidity from 11 to 9.
+        routerV2.setNextRemoveLiquidityResult(1 ether, 1e6);
+        vault.withdrawFromVenue(V2_VENUE_ID, 2, "");
+
+        assertEq(vault.venueLiquidity(V2_VENUE_ID), 9);
+
+        // Only Alice's V2 allocation rounds to zero.
+        redemptionManager.activateNextRedeemRequest();
+
+        assertEq(vault.balanceOf(alice), aliceSharesBefore);
+        assertEq(vault.balanceOf(address(redemptionManager)), 6 ether);
+        assertEq(redemptionManager.totalPendingRedeemShares(), 6 ether);
+        assertEq(vault.totalSupply(), 20 ether);
+        assertEq(uint256(_getRedeemRequestStatus(aliceId)), uint256(RedemptionManager.RedeemRequestStatus.REFUNDED));
+
+        // Bob becomes the new queue head.
+        (,,,, uint256 previousId,,) = redemptionManager.redeemRequests(bobId);
+        assertEq(previousId, 0);
+        assertEq(redemptionManager.redeemQueueHead(), bobId);
+
+        redemptionManager.activateNextRedeemRequest();
+
+        assertEq(redemptionManager.activeRedeemRequestId(), bobId);
+
+        // Prevent double refunds.
+        vm.startPrank(alice);
+        vm.expectRevert(RedemptionManager.RedeemRequestNotPending.selector);
+        redemptionManager.cancelRedeemRequest(aliceId);
+        vm.stopPrank();
     }
 
     /// @notice Verifies a queued redemption survives one venue failure and settles after both venues return funds.

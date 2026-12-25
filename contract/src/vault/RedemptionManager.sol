@@ -29,6 +29,12 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
     /// @notice Vault token1 used to snapshot request-specific idle balances.
     IERC20 public immutable token1;
 
+    /// @notice Proportional liquidity allocated to one venue.
+    struct VenueAllocation {
+        uint256 venueId;
+        uint256 liquidity;
+    }
+
     /// @notice Funding state for the active queue-head request.
     struct ActiveRedeemFunding {
         uint256 requestId;
@@ -39,6 +45,7 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
         uint256 pendingVenueCount;
         uint256 fundedVenueCount;
     }
+
     /// @notice Id assigned to the next activation funding round.
     uint256 public nextFundingRoundId = 1;
 
@@ -66,7 +73,8 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
         PROCESSING,
         PROCESSED,
         CANCELLED,
-        EXPIRED
+        EXPIRED,
+        REFUNDED
     }
 
     /// @notice Id assigned to the next redemption request.
@@ -111,6 +119,9 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
     /// @notice Emitted when an expired request is removed and its escrowed shares are returned.
     event RedeemRequestExpired(uint256 indexed requestId, address indexed owner);
 
+    /// @notice Emitted when a pending request becomes too small to withdraw liquidity from a nonempty venue.
+    event RedeemRequestRefunded(uint256 indexed requestId, address indexed owner, uint256 shares);
+
     /// @notice Emitted when one venue funds part of the active redemption request.
     event RedeemRequestFunded(
         uint256 indexed requestId,
@@ -136,7 +147,7 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
     error InvalidRedeemRequestDeadline();
     /// @notice Thrown when attempting to activate or process a request after its deadline.
     error RedeemRequestDeadlineExpired();
-    /// @notice Thrown when queue activation finds a head request outside the pending state.
+    /// @notice Activation and cancellation require a pending request.
     error RedeemRequestNotPending();
     /// @notice Thrown when a caller attempts to cancel another account's request.
     error NotRedeemRequestOwner();
@@ -153,8 +164,6 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
     error RedeemRequestAlreadyActive();
     /// @notice Thrown when an operation requires a valid active queue-head request.
     error RedeemRequestNotActive();
-    /// @notice Thrown when cancellation is attempted outside the pending state.
-    error RedeemRequestNotCancellable();
 
     /// @notice Thrown when a request's proportional venue liquidity rounds down to zero.
     error RedeemLiquidityTooSmall();
@@ -195,7 +204,8 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
     }
 
     /// @notice Escrows shares in the redemption queue when current idle liquidity is insufficient.
-    /// @dev Shares remain in total supply and exposed to vault NAV until the request is processed.
+    /// @dev Rejects requests that round down to zero liquidity in any nonempty venue.
+    ///      Escrowed shares remain in total supply and exposed to vault NAV.
     ///      The caller must approve this manager to transfer the requested vault shares.
     /// @param shares Amount of vault shares escrowed by the request.
     /// @param receiver Address that receives token0 and token1 when the request is processed.
@@ -223,6 +233,9 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
 
         if (!vault.requiresQueuedRedeem(shares)) revert IdleLiquidityAvailable();
 
+        (bool valid,) = _previewVenueAllocations(shares, sharesToken.totalSupply());
+        if (!valid) revert RedeemLiquidityTooSmall();
+
         requestId = nextRedeemRequestId++;
         redeemRequests[requestId] = RedeemRequest({
             owner: requestOwner,
@@ -242,9 +255,8 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
         emit RedeemRequested(requestId, requestOwner, receiver, shares, deadline);
     }
 
-    /// @notice Activates the queue head so idle liquidity can be reserved for its settlement.
-    /// @dev Processing mode blocks synchronous redemptions and new venue deployments until the request
-    ///      is processed, deactivated, or expired.
+    /// @notice Activates the head or returns its shares if a nonempty venue allocation rounds to zero.
+    /// @dev A refund leaves the next request pending.
     function activateNextRedeemRequest() external onlyVaultOwnerOrKeeper nonReentrant {
         if (activeRedeemRequestId != 0) revert RedeemRequestAlreadyActive();
 
@@ -258,10 +270,21 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
         // Settle fees before PROCESSING freezes the supply used for this funding round.
         vault.accrueManagementFee();
 
+        uint256 shares = request.shares;
+        uint256 supply = sharesToken.totalSupply();
+        (bool valid, VenueAllocation[] memory allocations) = _previewVenueAllocations(shares, supply);
+        if (!valid) {
+            request.status = RedeemRequestStatus.REFUNDED;
+            _returnEscrowedShares(requestId, request);
+
+            emit RedeemRequestRefunded(requestId, request.owner, shares);
+            return;
+        }
+
         request.status = RedeemRequestStatus.PROCESSING;
         activeRedeemRequestId = requestId;
 
-        _initializeActiveFunding(requestId, request.shares);
+        _initializeActiveFunding(requestId, shares, supply, allocations);
 
         emit RedeemRequestActivated(requestId, msg.sender);
     }
@@ -383,7 +406,7 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
     function cancelRedeemRequest(uint256 requestId) external nonReentrant {
         RedeemRequest storage request = redeemRequests[requestId];
         if (request.status != RedeemRequestStatus.PENDING) {
-            revert RedeemRequestNotCancellable();
+            revert RedeemRequestNotPending();
         }
 
         if (msg.sender != request.owner) {
@@ -391,10 +414,7 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
         }
 
         request.status = RedeemRequestStatus.CANCELLED;
-        totalPendingRedeemShares -= request.shares;
-        _removeRedeemRequestFromQueue(requestId);
-
-        sharesToken.safeTransfer(request.owner, request.shares);
+        _returnEscrowedShares(requestId, request);
 
         emit RedeemRequestCancelled(requestId, request.owner);
     }
@@ -425,10 +445,7 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
         }
 
         request.status = RedeemRequestStatus.EXPIRED;
-        totalPendingRedeemShares -= request.shares;
-        _removeRedeemRequestFromQueue(requestId);
-
-        sharesToken.safeTransfer(request.owner, request.shares);
+        _returnEscrowedShares(requestId, request);
 
         emit RedeemRequestExpired(requestId, request.owner);
     }
@@ -471,27 +488,63 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
         request.nextRequestId = 0;
     }
 
-    /// @notice Snapshots idle balances and proportional venue liquidity for a newly active request.
-    function _initializeActiveFunding(uint256 requestId, uint256 shares) internal {
-        uint256 totalSharesSnapshot = sharesToken.totalSupply();
+    /// @notice Unlinks the request and returns shares to its owner.
+    function _returnEscrowedShares(uint256 requestId, RedeemRequest storage request) internal {
+        totalPendingRedeemShares -= request.shares;
+        _removeRedeemRequestFromQueue(requestId);
+        sharesToken.safeTransfer(request.owner, request.shares);
+    }
 
+    /// @notice Computes proportional withdrawals for nonempty venues.
+    /// @return valid True if each nonempty venue contributes at least one liquidity unit.
+    /// @return allocations Per-venue amounts. Ignore this array if valid is false.
+    function _previewVenueAllocations(uint256 shares, uint256 supply)
+        internal
+        view
+        returns (bool valid, VenueAllocation[] memory allocations)
+    {
+        uint256 count = vault.venueCount();
+        allocations = new VenueAllocation[](count);
+
+        for (uint256 i = 0; i < count; i++) {
+            uint256 venueId = vault.venueIds(i);
+            uint256 liquidity = vault.venueLiquidity(venueId);
+
+            if (liquidity == 0) continue;
+
+            uint256 liquidityToWithdraw = Math.mulDiv(liquidity, shares, supply);
+
+            if (liquidityToWithdraw == 0) return (false, allocations);
+
+            allocations[i] = VenueAllocation({
+                venueId: venueId,
+                liquidity: liquidityToWithdraw
+            });
+        }
+
+        return (true, allocations);
+    }
+
+    /// @notice Snapshots idle balances and proportional venue liquidity for a newly active request.
+    function _initializeActiveFunding(
+        uint256 requestId,
+        uint256 shares,
+        uint256 totalSharesSnapshot,
+        VenueAllocation[] memory allocations
+    ) internal {
         uint256 fundingRoundId = nextFundingRoundId++;
 
         uint256 reservedAmount0 = Math.mulDiv(token0.balanceOf(address(vault)), shares, totalSharesSnapshot);
         uint256 reservedAmount1 = Math.mulDiv(token1.balanceOf(address(vault)), shares, totalSharesSnapshot);
 
         uint256 pendingVenueCount;
-        uint256 count = vault.venueCount();
 
-        for (uint256 i = 0; i < count; i++) {
-            uint256 venueId = vault.venueIds(i);
-            uint256 currentLiquidity = vault.venueLiquidity(venueId);
-            if (currentLiquidity == 0) continue;
+        for (uint256 i = 0; i < allocations.length; i++) {
+            VenueAllocation memory allocation = allocations[i];
 
-            uint256 liquidityToWithdraw = Math.mulDiv(currentLiquidity, shares, totalSharesSnapshot);
-            if (liquidityToWithdraw == 0) revert RedeemLiquidityTooSmall();
+            if (allocation.liquidity == 0) continue;
 
-            fundingLiquidity[fundingRoundId][venueId] = liquidityToWithdraw;
+            fundingLiquidity[fundingRoundId][allocation.venueId] = allocation.liquidity;
             pendingVenueCount++;
         }
 
