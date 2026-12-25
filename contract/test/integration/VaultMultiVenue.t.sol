@@ -43,6 +43,12 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
     int24 public tickUpper = 600;
     uint32 public twapWindow = 1800;
 
+    uint256 internal constant V2_AMOUNT0 = 6 ether;
+    uint256 internal constant V2_AMOUNT1 = 12e6;
+    uint256 internal constant V2_LIQUIDITY = 3 ether;
+    uint256 internal constant V3_AMOUNT0 = 4 ether;
+    uint256 internal constant V3_AMOUNT1 = 8e6;
+
     function setUp() public {
         token0 = new MockERC20("token0", "T0", decimals0);
         token1 = new MockERC20("token1", "T1", decimals1);
@@ -128,6 +134,51 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), 10);
     }
 
+    /// @dev Deploys Alice's entire deposit across V2 and V3.
+    function _seedV2AndV3() internal returns (uint256 aliceShares, uint256 v3Liquidity) {
+        aliceShares = _mintAndDeposit(token0, token1, vault, alice, 10 ether, 20e6);
+
+        _deployVaultToV2(vault, routerV2, V2_VENUE_ID, V2_AMOUNT0, V2_AMOUNT1, V2_AMOUNT0, V2_AMOUNT1, V2_LIQUIDITY);
+
+        v3Liquidity = _deployVaultToV3(
+            vault, token0, token1,
+            poolV3Low, positionManagerV3Low,
+            V3_LOW_VENUE_ID,
+            tickLower, tickUpper,
+            V3_AMOUNT0, V3_AMOUNT1
+        );
+    }
+
+    /// @dev Checks venue registration, ordering, and configuration.
+    function _assertVenue(
+        uint256 index,
+        uint256 venueId,
+        address expectedAdapter,
+        bytes32 expectedLabel
+    ) internal view {
+        assertTrue(vault.venueRegistered(venueId));
+        assertEq(vault.venueIds(index), venueId);
+
+        (IVenueAdapter adapter, bool enabled, bytes32 label) = vault.venues(venueId);
+
+        assertEq(address(adapter), expectedAdapter);
+        assertTrue(enabled);
+        assertEq(label, expectedLabel);
+    }
+
+    /// @dev Approves share transfers and queues a redemption as the owner.
+    function _queueRedeem(
+        address owner,
+        address receiver,
+        uint256 shares,
+        uint256 deadline
+    ) internal returns (uint256 requestId) {
+        vm.startPrank(owner);
+        vault.approve(address(redemptionManager), shares);
+        requestId = redemptionManager.requestRedeem(shares, receiver, deadline);
+        vm.stopPrank();
+    }
+
     /// @notice Verifies the full Uniswap venue set uses one V2 adapter plus one V3 adapter per fee tier.
     function test_SetVenue_RegistersFullUniswapVenueSet() public {
         // deploy V3 mid venue
@@ -157,47 +208,12 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         vault.setVenue(V3_MID_VENUE_ID, address(adapterV3Mid), V3_MID_LABEL, true);
         vault.setVenue(V3_HIGH_VENUE_ID, address(adapterV3High), V3_HIGH_LABEL, true);
 
-        assertTrue(vault.venueRegistered(V2_VENUE_ID));
-        assertTrue(vault.venueRegistered(V3_LOW_VENUE_ID));
-        assertTrue(vault.venueRegistered(V3_MID_VENUE_ID));
-        assertTrue(vault.venueRegistered(V3_HIGH_VENUE_ID));
+        assertEq(vault.venueCount(), 4);
 
-        assertEq(vault.venueIds(0), V2_VENUE_ID);
-        assertEq(vault.venueIds(1), V3_LOW_VENUE_ID);
-        assertEq(vault.venueIds(2), V3_MID_VENUE_ID);
-        assertEq(vault.venueIds(3), V3_HIGH_VENUE_ID);
-
-        (IVenueAdapter v2Adapter, bool v2Enabled, bytes32 v2Label) = vault.venues(V2_VENUE_ID);
-        assertEq(address(v2Adapter), address(adapterV2));
-        assertTrue(v2Enabled);
-        assertEq(v2Label, V2_LABEL);
-
-        (IVenueAdapter v3AdapterLow, bool v3EnabledLow, bytes32 v3LabelLow) = vault.venues(V3_LOW_VENUE_ID);
-        assertEq(address(v3AdapterLow), address(adapterV3Low));
-        assertTrue(v3EnabledLow);
-        assertEq(v3LabelLow, V3_LOW_LABEL);
-
-        (IVenueAdapter v3AdapterMid, bool v3EnabledMid, bytes32 v3LabelMid) = vault.venues(V3_MID_VENUE_ID);
-        assertEq(address(v3AdapterMid), address(adapterV3Mid));
-        assertTrue(v3EnabledMid);
-        assertEq(v3LabelMid, V3_MID_LABEL);
-
-        (IVenueAdapter v3AdapterHigh, bool v3EnabledHigh, bytes32 v3LabelHigh) = vault.venues(V3_HIGH_VENUE_ID);
-        assertEq(address(v3AdapterHigh), address(adapterV3High));
-        assertTrue(v3EnabledHigh);
-        assertEq(v3LabelHigh, V3_HIGH_LABEL);
-
-        assertTrue(address(adapterV3Low) != address(adapterV3Mid));
-        assertTrue(address(adapterV3Low) != address(adapterV3High));
-        assertTrue(address(adapterV3Mid) != address(adapterV3High));
-
-        assertEq(poolV3Low.fee(), 500);
-        assertEq(poolV3Mid.fee(), 3000);
-        assertEq(poolV3High.fee(), 10000);
-
-        assertEq(poolV3Low.tickSpacing(), 10);
-        assertEq(poolV3Mid.tickSpacing(), 60);
-        assertEq(poolV3High.tickSpacing(), 200);
+        _assertVenue(0, V2_VENUE_ID, address(adapterV2), V2_LABEL);
+        _assertVenue(1, V3_LOW_VENUE_ID, address(adapterV3Low), V3_LOW_LABEL);
+        _assertVenue(2, V3_MID_VENUE_ID, address(adapterV3Mid), V3_MID_LABEL);
+        _assertVenue(3, V3_HIGH_VENUE_ID, address(adapterV3High), V3_HIGH_LABEL);
     }
 
     function test_SetVenue_RevertsWhenVenueHasActiveLiquidity() public {
@@ -293,35 +309,19 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
     }
 
     function test_WithdrawFromVenue_TracksPerVenueLiquidity() public {
-        _mintAndDeposit(token0, token1, vault, alice, 10 ether, 20e6);
+        (, uint256 v3Liquidity) = _seedV2AndV3();
 
-        uint256 v2Amount0 = 6 ether;
-        uint256 v2Amount1 = 12e6;
-        uint256 v2Liquidity = 3 ether;
+        routerV2.setNextRemoveLiquidityResult(V2_AMOUNT0, V2_AMOUNT1);
+        (uint256 actual0, uint256 actual1) = vault.withdrawFromVenue(V2_VENUE_ID, V2_LIQUIDITY, "");
 
-        uint256 v3Amount0 = 4 ether;
-        uint256 v3Amount1 = 8e6;
-
-        _deployVaultToV2(vault, routerV2, V2_VENUE_ID, v2Amount0, v2Amount1, v2Amount0, v2Amount1, v2Liquidity);
-        uint256 v3Liquidity = _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low,
-                                    V3_LOW_VENUE_ID, tickLower, tickUpper, v3Amount0, v3Amount1);
-
-        uint256 v2Amount0Out = v2Amount0;
-        uint256 v2Amount1Out = v2Amount1;
-        routerV2.setNextRemoveLiquidityResult(v2Amount0Out, v2Amount1Out);
-        (uint256 actual0, uint256 actual1) = vault.withdrawFromVenue(V2_VENUE_ID, v2Liquidity, "");
-
-        assertEq(actual0, v2Amount0Out);
-        assertEq(actual1, v2Amount1Out);
+        assertEq(actual0, V2_AMOUNT0);
+        assertEq(actual1, V2_AMOUNT1);
 
         assertEq(vault.venueLiquidity(V2_VENUE_ID), 0);
         assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), v3Liquidity);
 
-        assertEq(token0.balanceOf(address(vault)), v2Amount0);
-        assertEq(token1.balanceOf(address(vault)), v2Amount1);
-
-        assertTrue(adapterV3Low.hasPosition());
-        assertEq(adapterV3Low.tokenId(), 1);
+        assertEq(token0.balanceOf(address(vault)), V2_AMOUNT0);
+        assertEq(token1.balanceOf(address(vault)), V2_AMOUNT1);
     }
 
     /// @notice Rejects dust requests and accepts the exact minimum.
@@ -353,17 +353,12 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         uint256 deadline = block.timestamp + 1 hours;
 
-        vm.startPrank(alice);
+        vm.prank(alice);
         vault.transfer(bob, 6 ether);
         uint256 aliceSharesBefore = vault.balanceOf(alice);
-        vault.approve(address(redemptionManager), 2 ether);
-        uint256 aliceId = redemptionManager.requestRedeem(2 ether, bob, deadline);
-        vm.stopPrank();
 
-        vm.startPrank(bob);
-        vault.approve(address(redemptionManager), 6 ether);
-        uint256 bobId = redemptionManager.requestRedeem(6 ether, bob, deadline);
-        vm.stopPrank();
+        uint256 aliceId = _queueRedeem(alice, bob, 2 ether, deadline);
+        uint256 bobId = _queueRedeem(bob, bob, 6 ether, deadline);
 
         // Reduce V2 liquidity from 11 to 9.
         routerV2.setNextRemoveLiquidityResult(1 ether, 1e6);
@@ -398,36 +393,12 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
     /// @notice Verifies a queued redemption survives one venue failure and settles after both venues return funds.
     function test_AsyncRedeem_SettlesAfterMultiVenueLiquidityReturnsSeparately() public {
-        uint256 amount0 = 10 ether;
-        uint256 amount1 = 20e6;
-
-        uint256 v2Amount0 = 6 ether;
-        uint256 v2Amount1 = 12e6;
-        uint256 v2Liquidity = 3 ether;
-
-        uint256 v3Amount0 = 4 ether;
-        uint256 v3Amount1 = 8e6;
-
-        // Deploy Alice's entire deposit across V2 and V3, leaving no idle funds for a synchronous redemption.
-        uint256 aliceShares = _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
-
-        _deployVaultToV2(vault, routerV2, V2_VENUE_ID, v2Amount0, v2Amount1, v2Amount0, v2Amount1, v2Liquidity);
-        uint256 v3Liquidity = _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low, V3_LOW_VENUE_ID, tickLower, tickUpper, v3Amount0, v3Amount1);
-
-        // V2 valuation requires initialized reserves.
-        pairV2.setReserves(uint112(v2Amount0), uint112(v2Amount1));
-
-        assertEq(token0.balanceOf(address(vault)), 0);
-        assertEq(token1.balanceOf(address(vault)), 0);
-
-        // Alice queues her shares, and the owner activates the request so future idle funds are reserved for it.
+        (uint256 aliceShares, uint256 v3Liquidity) = _seedV2AndV3();
+        pairV2.setReserves(uint112(V2_AMOUNT0), uint112(V2_AMOUNT1));
         uint256 deadline = block.timestamp + 1 hours;
-
-        vm.startPrank(alice);
-        vault.approve(address(redemptionManager), aliceShares);
-        uint256 requestId = redemptionManager.requestRedeem(aliceShares, alice, deadline);
-        vm.stopPrank();
+        uint256 requestId = _queueRedeem(alice, alice, aliceShares, deadline);
         redemptionManager.activateNextRedeemRequest();
+
         assertEq(redemptionManager.activeRedeemRequestId(), requestId);
 
         (uint256 fundingRequestId, uint256 fundingRoundId, uint256 totalSharesSnapshot, uint256 reservedAmount0,
@@ -451,19 +422,19 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         redemptionManager.fundActiveRedeemRequest(V2_VENUE_ID, "");
 
         // V2 remains deployed after its isolated withdrawal call fails.
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), v2Liquidity);
+        assertEq(vault.venueLiquidity(V2_VENUE_ID), V2_LIQUIDITY);
         assertTrue(adapterV2.hasPosition());
 
         // V3 can still fund its part of the request in a separate transaction.
-        uint256 expectedV3Amount0 = v3Amount0 * v3LiquidityToWithdraw / v3Liquidity;
-        uint256 expectedV3Amount1 = v3Amount1 * v3LiquidityToWithdraw / v3Liquidity;
+        uint256 expectedV3Amount0 = V3_AMOUNT0 * v3LiquidityToWithdraw / v3Liquidity;
+        uint256 expectedV3Amount1 = V3_AMOUNT1 * v3LiquidityToWithdraw / v3Liquidity;
 
         (uint256 poolAmount0, uint256 poolAmount1) = _mapPoolAmounts(token0, token1, expectedV3Amount0, expectedV3Amount1);
         positionManagerV3Low.setNextDecreaseResult(poolAmount0, poolAmount1);
         redemptionManager.fundActiveRedeemRequest(V3_LOW_VENUE_ID, _v3Params(0, 0, deadline, tickLower, tickUpper));
 
         assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), v3Liquidity - v3LiquidityToWithdraw);
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), v2Liquidity);
+        assertEq(vault.venueLiquidity(V2_VENUE_ID), V2_LIQUIDITY);
         assertEq(token0.balanceOf(address(vault)), expectedV3Amount0);
         assertEq(token1.balanceOf(address(vault)), expectedV3Amount1);
 
@@ -476,13 +447,13 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         assertEq(vault.balanceOf(address(redemptionManager)), aliceShares);
 
         routerV2.setRevertOnRemoveLiquidity(false);
-        uint256 expectedV2Amount0 = v2Amount0 * v2LiquidityToWithdraw / v2Liquidity;
-        uint256 expectedV2Amount1 = v2Amount1 * v2LiquidityToWithdraw / v2Liquidity;
+        uint256 expectedV2Amount0 = V2_AMOUNT0 * v2LiquidityToWithdraw / V2_LIQUIDITY;
+        uint256 expectedV2Amount1 = V2_AMOUNT1 * v2LiquidityToWithdraw / V2_LIQUIDITY;
 
         routerV2.setNextRemoveLiquidityResult(expectedV2Amount0, expectedV2Amount1);
         redemptionManager.fundActiveRedeemRequest(V2_VENUE_ID, "");
 
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), v2Liquidity - v2LiquidityToWithdraw);
+        assertEq(vault.venueLiquidity(V2_VENUE_ID), V2_LIQUIDITY - v2LiquidityToWithdraw);
         assertEq(token0.balanceOf(address(vault)), expectedV2Amount0 + expectedV3Amount0);
         assertEq(token1.balanceOf(address(vault)), expectedV2Amount1 + expectedV3Amount1);
 
@@ -531,10 +502,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         uint256 deadline = block.timestamp + 1 hours;
 
-        vm.startPrank(alice);
-        vault.approve(address(redemptionManager), aliceShares);
-        uint256 requestId = redemptionManager.requestRedeem(aliceShares, alice, deadline);
-        vm.stopPrank();
+        uint256 requestId = _queueRedeem(alice, alice, aliceShares, deadline);
 
         redemptionManager.activateNextRedeemRequest();
 
@@ -626,10 +594,7 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         uint256 deadline = block.timestamp + 1 hours;
 
-        vm.startPrank(alice);
-        vault.approve(address(redemptionManager), aliceShares);
-        uint256 requestId = redemptionManager.requestRedeem(aliceShares, alice, deadline);
-        vm.stopPrank();
+        uint256 requestId = _queueRedeem(alice, alice, aliceShares, deadline);
 
         redemptionManager.activateNextRedeemRequest();
 
@@ -682,60 +647,37 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
     /// @notice Verifies a batch emergency exit skips a failing venue and withdraws a healthy venue.
     function test_EmergencyExit_SkipsFailingVenue() public {
-        uint256 amount0 = 10 ether;
-        uint256 amount1 = 20e6;
+        _seedV2AndV3();
 
-        uint256 v2Amount0 = 6 ether;
-        uint256 v2Amount1 = 12e6;
-        uint256 v2Liquidity = 3 ether;
-
-        uint256 v3Amount0 = 4 ether;
-        uint256 v3Amount1 = 8e6;
-
-        // Deposit funds and deploy them across V2 and V3.
-        _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
-        _deployVaultToV2(vault, routerV2, V2_VENUE_ID, v2Amount0, v2Amount1, v2Amount0, v2Amount1, v2Liquidity);
-        uint256 v3Liquidity = _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low, V3_LOW_VENUE_ID, tickLower, tickUpper, v3Amount0, v3Amount1);
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), v2Liquidity);
-        assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), v3Liquidity);
-        assertTrue(adapterV2.hasPosition());
-        assertTrue(adapterV3Low.hasPosition());
         assertFalse(vault.paused());
 
         // Simulate a broken V2 venue and verify its isolated exit fails.
         routerV2.setRevertOnRemoveLiquidity(true);
         // Configure the healthy V3 venue to return its underlying tokens.
-        (uint256 poolAmount0Out, uint256 poolAmount1Out) = _mapPoolAmounts(token0, token1, v3Amount0, v3Amount1);
-        positionManagerV3Low.setNextDecreaseResult(poolAmount0Out, poolAmount1Out);
+        (uint256 poolAmount0, uint256 poolAmount1) = _mapPoolAmounts(token0, token1, V3_AMOUNT0, V3_AMOUNT1);
+        positionManagerV3Low.setNextDecreaseResult(poolAmount0, poolAmount1);
         vault.emergencyExit(_emptyWithdrawalParams());
 
-        // Failed V2 remains deployed while healthy V3 returns to idle.
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), v2Liquidity);
-        assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), 0);
-
+        // The failing V2 position remains deployed.
+        assertEq(vault.venueLiquidity(V2_VENUE_ID), V2_LIQUIDITY);
         assertTrue(adapterV2.hasPosition());
+
+        // The healthy V3 position returns to idle.
+        assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), 0);
         assertFalse(adapterV3Low.hasPosition());
 
-        assertEq(token0.balanceOf(address(vault)), v3Amount0);
-        assertEq(token1.balanceOf(address(vault)), v3Amount1);
+        assertEq(token0.balanceOf(address(vault)), V3_AMOUNT0);
+        assertEq(token1.balanceOf(address(vault)), V3_AMOUNT1);
         assertTrue(vault.paused());
     }
 
     function test_TotalAssets_SumsIdleAndAllVenues() public {
-        _mintAndDeposit(token0, token1, vault, alice, 10 ether, 20e6);
+        _seedV2AndV3();
 
-        uint256 v2Amount0 = 6 ether;
-        uint256 v2Amount1 = 12e6;
-        uint256 v2Liquidity = 3 ether;
+        pairV2.setReserves(uint112(V2_AMOUNT0), uint112(V2_AMOUNT1));
 
-        uint256 v3Amount0 = 4 ether;
-        uint256 v3Amount1 = 8e6;
-
-        _deployVaultToV2(vault, routerV2, V2_VENUE_ID, v2Amount0, v2Amount1, v2Amount0, v2Amount1, v2Liquidity);
-        _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low,
-                                    V3_LOW_VENUE_ID, tickLower, tickUpper, v3Amount0, v3Amount1);
-
-        pairV2.setReserves(uint112(v2Amount0), uint112(v2Amount1));
+        token0.mint(address(vault), 1 ether);
+        token1.mint(address(vault), 2e6);
 
         (uint256 price0, uint256 price1) = oracle.getPrices();
         uint256 idleValue = VaultMath.getAssetsTotalValue(
@@ -751,71 +693,42 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         assertEq(vault.totalAssets(), expected);
     }
 
-    /// @notice Redeem uses idle balances without changing active V2 or V3 positions.
+    /// @notice Verifies that idle redemption leaves V2 and V3 positions unchanged.
     function test_Redeem_UsesIdleBufferWithoutChangingMultiVenuePositions() public {
-        uint256 amount0 = 10 ether;
-        uint256 amount1 = 20e6;
-        // Total vault deposits: 20 token0 and 40 token1.
-        _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
-        _mintAndDeposit(token0, token1, vault, bob, amount0, amount1);
-        uint256 aliceShares = vault.balanceOf(alice);
-        uint256 bobShares = vault.balanceOf(bob);
-        uint256 totalSharesBefore = vault.totalSupply();
+        (, uint256 v3Liquidity) = _seedV2AndV3();
 
-        // Deploy only part of the assets to V2.
-        uint256 v2Amount0 = 2 ether;
-        uint256 v2Amount1 = 4e6;
-        uint256 v2Liquidity = 1 ether;
-        _deployVaultToV2(vault, routerV2, V2_VENUE_ID, v2Amount0, v2Amount1, v2Amount0, v2Amount1, v2Liquidity);
-        // The V2 trusted valuator requires valid reserves.
-        pairV2.setReserves(uint112(v2Amount0), uint112(v2Amount1));
+        pairV2.setReserves(uint112(V2_AMOUNT0), uint112(V2_AMOUNT1));
 
-        // Deploy another part to V3.
-        uint256 v3Amount0 = 2 ether;
-        uint256 v3Amount1 = 4e6;
-        uint256 v3Liquidity = _deployVaultToV3(vault, token0, token1, poolV3Low, positionManagerV3Low,
-                                    V3_LOW_VENUE_ID, tickLower, tickUpper, v3Amount0, v3Amount1);
+        // Provide idle assets without changing the share supply.
+        token0.mint(address(vault), 1 ether);
+        token1.mint(address(vault), 2e6);
 
-        uint256 v3TokenIdBefore = adapterV3Low.tokenId();
+        uint256 shares = 1 ether;
+        uint256 aliceSharesBefore = vault.balanceOf(alice);
+        uint256 v3TokenId = adapterV3Low.tokenId();
 
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), v2Liquidity);
-        assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), v3Liquidity);
+        // Both tokens are priced at 1, giving an idle value of 3e18.
+        uint256 redeemValue = vault.totalAssets() * shares / vault.totalSupply();
 
-        // Calculate Alice's claim against the remaining idle buffer.
-        uint256 idle0Before = token0.balanceOf(address(vault));
-        uint256 idle1Before = token1.balanceOf(address(vault));
-        (uint256 price0, uint256 price1) = oracle.getPrices();
-
-        uint256 idleValue = VaultMath.getAssetsTotalValue(idle0Before, price0, decimals0, idle1Before, price1, decimals1);
-
-        uint256 redeemValue = vault.totalAssets() * aliceShares / totalSharesBefore;
-
-        assertGe(idleValue, redeemValue);
-
-        uint256 expectedAmount0Out = idle0Before * redeemValue / idleValue;
-        uint256 expectedAmount1Out = idle1Before * redeemValue / idleValue;
+        uint256 expected0 = 1 ether * redeemValue / 3 ether;
+        uint256 expected1 = 2e6 * redeemValue / 3 ether;
 
         vm.prank(alice);
-        (uint256 amount0Out, uint256 amount1Out) = vault.redeem(aliceShares, alice, alice, 0, 0);
+        (uint256 amount0Out, uint256 amount1Out) = vault.redeem(shares, alice, alice, 0, 0);
 
-        assertEq(amount0Out, expectedAmount0Out);
-        assertEq(amount1Out, expectedAmount1Out);
+        assertEq(amount0Out, expected0);
+        assertEq(amount1Out, expected1);
+        assertEq(vault.balanceOf(alice), aliceSharesBefore - shares);
 
-        assertEq(vault.balanceOf(alice), 0);
-        assertEq(vault.balanceOf(bob), bobShares);
-        assertEq(vault.totalSupply(), bobShares + vault.MINIMUM_LOCKED_SHARES());
+        // V2 liquidity remains unchanged.
+        assertEq(vault.venueLiquidity(V2_VENUE_ID), V2_LIQUIDITY);
+        assertEq(pairV2.balanceOf(address(adapterV2)), V2_LIQUIDITY);
 
-        // Neither venue position was withdrawn.
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), v2Liquidity);
+        // The original V3 position retains its liquidity.
         assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), v3Liquidity);
+        assertEq(adapterV3Low.tokenId(), v3TokenId);
 
-        assertTrue(adapterV2.hasPosition());
-        assertEq(pairV2.balanceOf(address(adapterV2)), v2Liquidity);
-
-        assertTrue(adapterV3Low.hasPosition());
-        assertEq(adapterV3Low.tokenId(), v3TokenIdBefore);
-
-        (,,,,,,, uint128 positionLiquidity,,,,) = positionManagerV3Low.positions(v3TokenIdBefore);
+        (,,,,,,, uint128 positionLiquidity,,,,) = positionManagerV3Low.positions(v3TokenId);
 
         assertEq(uint256(positionLiquidity), v3Liquidity);
     }

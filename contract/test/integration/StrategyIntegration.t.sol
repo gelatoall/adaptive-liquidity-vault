@@ -126,6 +126,18 @@ contract StrategyIntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         vault.setVenueValuator(V3_LOW_VENUE_ID, address(v3Valuator));
     }
 
+    /// @dev Prepares a single V2 target using Alice's full deposit.
+    function _prepareSingleVenuePlan() internal {
+        uint256 amount0 = 1 ether;
+        uint256 amount1 = 2e6;
+
+        _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
+
+        vault.setStrategy(address(strategy));
+        strategy.setSingleTarget(V2_VENUE_ID, amount0, amount1, "");
+        routerV2.setNextAddLiquidityResult(amount0, amount1, 1 ether);
+    }
+
     /// @notice setStrategy stores the configured strategy address.
     function test_SetStrategy_SetsStrategy() public {
         vault.setStrategy(address(strategy));
@@ -262,24 +274,16 @@ contract StrategyIntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         vault.rebalanceWithStrategy("", _emptyWithdrawalParams());
     }
 
-    /// @notice Configured keeper can execute the existing strategy rebalance flow without admin permissions.
+    /// @notice An authorized keeper can execute a strategy rebalance.
     function test_RebalanceWithStrategy_AllowsKeeper() public {
-        uint256 amount0 = 1 ether;
-        uint256 amount1 = 2e6;
-        uint256 liquidity = 1 ether;
-
-        _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
+        _prepareSingleVenuePlan();
 
         vault.setKeeper(keeper);
-        vault.setStrategy(address(strategy));
-        strategy.setSingleTarget(V2_VENUE_ID, amount0, amount1, "");
-
-        routerV2.setNextAddLiquidityResult(amount0, amount1, liquidity);
 
         vm.prank(keeper);
         vault.rebalanceWithStrategy("", _emptyWithdrawalParams());
 
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), liquidity);
+        assertEq(vault.venueLiquidity(V2_VENUE_ID), 1 ether);
     }
 
     /// @notice Non-owner, non-keeper callers cannot trigger strategy rebalances.
@@ -291,62 +295,29 @@ contract StrategyIntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         vault.rebalanceWithStrategy("", _emptyWithdrawalParams());
     }
 
-    /// @notice rebalanceWithStrategy executes a single-venue strategy plan.
+    /// @notice Executes a single-venue plan and records the rebalance time.
     function test_RebalanceWithStrategy_ExecutesSingleVenuePlan() public {
-        uint256 amount0 = 1 ether;
-        uint256 amount1 = 2e6;
-        uint256 liquidity = 1 ether;
+        _prepareSingleVenuePlan();
 
-        _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
-
-        vault.setStrategy(address(strategy));
-        strategy.setSingleTarget(V2_VENUE_ID, amount0, amount1, "");
-
-        routerV2.setNextAddLiquidityResult(amount0, amount1, liquidity);
+        vm.warp(block.timestamp + 1);
 
         vault.rebalanceWithStrategy("", _emptyWithdrawalParams());
 
         assertEq(token0.balanceOf(address(vault)), 0);
         assertEq(token1.balanceOf(address(vault)), 0);
-        assertEq(token0.balanceOf(address(pairV2)), amount0);
-        assertEq(token1.balanceOf(address(pairV2)), amount1);
 
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), liquidity);
+        assertEq(token0.balanceOf(address(pairV2)), 1 ether);
+        assertEq(token1.balanceOf(address(pairV2)), 2e6);
+
+        assertEq(vault.venueLiquidity(V2_VENUE_ID), 1 ether);
+        assertEq(vault.lastRebalance(), block.timestamp);
     }
 
-    /// @notice rebalanceWithStrategy records the timestamp after success.
-    function test_RebalanceWithStrategy_UpdatesLastRebalance() public {
-        uint256 amount0 = 1 ether;
-        uint256 amount1 = 2e6;
-        uint256 liquidity = 1 ether;
-
-        _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
-
-        vault.setStrategy(address(strategy));
-        strategy.setSingleTarget(V2_VENUE_ID, amount0, amount1, "");
-
-        routerV2.setNextAddLiquidityResult(amount0, amount1, liquidity);
-
-        vm.warp(1234);
-        vault.rebalanceWithStrategy("", _emptyWithdrawalParams());
-
-        assertEq(vault.lastRebalance(), 1234);
-    }
-
-    /// @notice rebalanceWithStrategy enforces the configured cooldown.
+    /// @notice Rejects a second rebalance during the cooldown.
     function test_RebalanceWithStrategy_RevertsDuringCooldown() public {
-        uint256 amount0 = 1 ether;
-        uint256 amount1 = 2e6;
-        uint256 liquidity = 1 ether;
+        _prepareSingleVenuePlan();
 
-        _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
-
-        vault.setStrategy(address(strategy));
         vault.setRebalanceConfig(1 hours, 0, 0);
-
-        strategy.setSingleTarget(V2_VENUE_ID, amount0, amount1, "");
-
-        routerV2.setNextAddLiquidityResult(amount0, amount1, liquidity);
 
         vm.warp(1000);
         vault.rebalanceWithStrategy("", _emptyWithdrawalParams());
