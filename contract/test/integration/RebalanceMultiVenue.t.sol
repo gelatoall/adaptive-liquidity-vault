@@ -7,6 +7,7 @@ import "../../src/adapters/UniswapV2Adapter.sol";
 import "../../src/adapters/UniswapV3Adapter.sol";
 import "../../src/risk/V2Valuator.sol";
 import "../../src/risk/V3Valuator.sol";
+import "../../src/interfaces/ICoreInterfaces.sol";
 import "../mocks/MockTokens.sol";
 import "../mocks/MockOracles.sol";
 import "../mocks/MockUniswapV2.sol";
@@ -241,8 +242,8 @@ contract RebalanceMultiVenue is Test, VaultTestHelper, VenueTestHelper, Rebalanc
         uint128 midLiquidity = _primeV3Mint(token0, token1, poolV3Mid, positionManagerV3Mid,
                                     tickLower, tickUpper, amount0, amount1);
 
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](1);
-        withdrawalParams[0] = AdaptiveLPVault.VenueWithdrawalParams({
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](1);
+        withdrawalParams[0] = VenueWithdrawalParams({
             venueId: V3_LOW_VENUE_ID,
             params: _v3Params(0, 0, block.timestamp + 1, tickLower, tickUpper)
         });

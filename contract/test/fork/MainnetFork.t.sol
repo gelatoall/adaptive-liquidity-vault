@@ -4,11 +4,11 @@ pragma solidity ^0.8.28;
 import "forge-std/Test.sol";
 import "../base/VenueTestHelper.sol";
 import "../../src/libraries/RebalanceTypes.sol";
-
+import "../../src/interfaces/ICoreInterfaces.sol";
 import "../../src/vault/AdaptiveLPVault.sol";
 import "../../src/adapters/UniswapV2Adapter.sol";
 import "../../src/risk/V2Valuator.sol";
-import {V2TWAPOracle} from "../../src/oracles/TWAPOracle.sol";
+import "../../src/oracles/TWAPOracle.sol";
 import "../../src/adapters/UniswapV3Adapter.sol";
 import "../../src/risk/V3Valuator.sol";
 import "../../src/strategies/V3RangeCalculator.sol";
@@ -60,15 +60,12 @@ contract MainnetForkTest is Test, VenueTestHelper {
     address public alice = makeAddr("alice");
 
     function setUp() public {
-        // 1. Load real Ethereum mainnet state.
         vm.createSelectFork(vm.rpcUrl("mainnet"), FORK_BLOCK);
 
-        // 2. Deploy vault.
         vault = new AdaptiveLPVault("Fork Adaptive LP Vault", "fALPV", WETH, USDC, 18, 6);
         redemptionManager = new RedemptionManager(address(vault));
         vault.setRedemptionManager(address(redemptionManager));
 
-        // 3. Deploy two distinct oracle contracts.
         primaryV2Oracle = new V2TWAPOracle(UNISWAP_V2_WETH_USDC_PAIR, WETH, USDC, TWAP_WINDOW);
         referenceV2Oracle = new V2TWAPOracle(UNISWAP_V2_WETH_USDC_PAIR, WETH, USDC, TWAP_WINDOW);
         // Produce the first valid 30-minute TWAP observation.
@@ -79,7 +76,6 @@ contract MainnetForkTest is Test, VenueTestHelper {
         // Connect the initialized oracles to the vault.
         vault.setPriceOracleConfig(address(primaryV2Oracle), 1 days, address(referenceV2Oracle), 1 days, 500);
 
-        // 4. Deploy v2.
         v2Adapter = new UniswapV2Adapter(address(vault), WETH, USDC, UNISWAP_V2_ROUTER, UNISWAP_V2_WETH_USDC_PAIR);
         // Register v2 venue.
         vault.setVenue(V2_VENUE_ID, address(v2Adapter), V2_LABEL, true);
@@ -87,7 +83,6 @@ contract MainnetForkTest is Test, VenueTestHelper {
         v2Valuator = new V2Valuator(address(v2Adapter));
         vault.setVenueValuator(V2_VENUE_ID, address(v2Valuator));
 
-        // 5. Deploy V3 low.
         // Configure the real WETH/USDC 0.05% V3 pool.
         address v3LowPoolAddress = IUniswapV3FactoryFork(UNISWAP_V3_FACTORY).getPool(WETH, USDC, V3_LOW_FEE);
         v3LowPool = IUniswapV3Pool(v3LowPoolAddress);
@@ -99,7 +94,6 @@ contract MainnetForkTest is Test, VenueTestHelper {
         v3LowValuator = new V3Valuator(address(v3LowAdapter), TWAP_WINDOW);
         vault.setVenueValuator(V3_LOW_VENUE_ID, address(v3LowValuator));
 
-        // 6. Deploy V3 mid.
         address v3MidPoolAddress = IUniswapV3FactoryFork(UNISWAP_V3_FACTORY).getPool(WETH, USDC, V3_MID_FEE);
         // assertGt(v3)
         v3MidPool = IUniswapV3Pool(v3MidPoolAddress);
@@ -240,7 +234,7 @@ contract MainnetForkTest is Test, VenueTestHelper {
             params: v3Params
         });
 
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](0);
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](0);
         uint256 supplyBefore = vault.totalSupply(); // total vault shares
         uint256 assetsBefore = vault.totalAssets(); // value in base asset
 
@@ -293,7 +287,7 @@ contract MainnetForkTest is Test, VenueTestHelper {
             params: v3MidParams
         });
 
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](0);
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](0);
         uint256 supplyBefore = vault.totalSupply(); // total vault shares
         uint256 assetsBefore = vault.totalAssets(); // value in base asset
 
@@ -318,7 +312,6 @@ contract MainnetForkTest is Test, VenueTestHelper {
         uint256 totalAmount0 = amount0PerVenue * 2;
         uint256 totalAmount1 = amount1PerVenue * 2;
 
-        // 1. Alice deposits enough assets for both V2 and V3 positions.
         deal(WETH, alice, totalAmount0);
         deal(USDC, alice, totalAmount1);
 
@@ -341,8 +334,8 @@ contract MainnetForkTest is Test, VenueTestHelper {
         assertGt(v3Liquidity, 0);
         assertGt(v3LowAdapter.tokenId(), 0);
 
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](1);
-        withdrawalParams[0] = AdaptiveLPVault.VenueWithdrawalParams({
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](1);
+        withdrawalParams[0] = VenueWithdrawalParams({
             venueId: V3_LOW_VENUE_ID,
             params: v3Params
         });
@@ -391,25 +384,26 @@ contract MainnetForkTest is Test, VenueTestHelper {
         assertEq(vault.balanceOf(address(redemptionManager)), aliceShares);
         assertEq(redemptionManager.redeemQueueHead(), requestId);
 
-        redemptionManager.activateNextRedeemRequest();
-        assertEq(redemptionManager.activeRedeemRequestId(), requestId);
-
-        // V3_LOW position -> Vault idle balances reserved for the request
         uint256 venueLiquidityBefore = vault.venueLiquidity(V3_LOW_VENUE_ID);
-        redemptionManager.fundActiveRedeemRequest(V3_LOW_VENUE_ID, v3LowParams);
-        assertLt(vault.venueLiquidity(V3_LOW_VENUE_ID), venueLiquidityBefore);
-
-        // Vault -> Alice; escrowed vault shares are burned
         uint256 alice0Before = IERC20(WETH).balanceOf(alice);
         uint256 alice1Before = IERC20(USDC).balanceOf(alice);
-        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest();
+
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](1);
+        withdrawalParams[0] = VenueWithdrawalParams(V3_LOW_VENUE_ID, v3LowParams);
+
+        // Withdraw from V3 and settle the queued redemption in one call.
+        (uint256 amount0Out, uint256 amount1Out) =
+            redemptionManager.processNextRedeemRequest(withdrawalParams);
+
+        assertLt(vault.venueLiquidity(V3_LOW_VENUE_ID), venueLiquidityBefore);
+
         assertGt(amount0Out, 0);
         assertGt(amount1Out, 0);
         assertEq(IERC20(WETH).balanceOf(alice), alice0Before + amount0Out);
         assertEq(IERC20(USDC).balanceOf(alice), alice1Before + amount1Out);
 
         assertEq(vault.balanceOf(address(redemptionManager)), 0);
-        assertEq(redemptionManager.activeRedeemRequestId(), 0);
+        assertFalse(redemptionManager.isProcessing());
         assertEq(redemptionManager.redeemQueueHead(), 0);
         assertEq(redemptionManager.redeemQueueTail(), 0);
 

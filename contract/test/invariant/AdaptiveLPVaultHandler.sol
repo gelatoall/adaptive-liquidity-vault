@@ -7,6 +7,7 @@ import "../../src/vault/AdaptiveLPVault.sol";
 import "../../src/adapters/UniswapV2Adapter.sol";
 import "../../src/adapters/UniswapV3Adapter.sol";
 import "../../src/libraries/RebalanceTypes.sol";
+import "../../src/interfaces/ICoreInterfaces.sol";
 import "../mocks/MockTokens.sol";
 import "../mocks/MockUniswapV2.sol";
 import "../mocks/MockUniswapV3.sol";
@@ -222,17 +223,17 @@ contract AdaptiveLPVaultHandler is VenueTestHelper {
                 v3HighAmounts.amount0, v3HighAmounts.amount1);
         v3High.positionManager.setNextDecreaseResult(highPoolAmount0, highPoolAmount1);
 
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](3);
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](3);
         bytes memory v3Params = _defaultV3Params(tickLower, tickUpper);
-        withdrawalParams[0] = AdaptiveLPVault.VenueWithdrawalParams({
+        withdrawalParams[0] = VenueWithdrawalParams({
             venueId: V3_LOW_VENUE_ID,
             params: v3Params
         });
-        withdrawalParams[1] = AdaptiveLPVault.VenueWithdrawalParams({
+        withdrawalParams[1] = VenueWithdrawalParams({
             venueId: V3_MID_VENUE_ID,
             params: v3Params
         });
-        withdrawalParams[2] = AdaptiveLPVault.VenueWithdrawalParams({
+        withdrawalParams[2] = VenueWithdrawalParams({
             venueId: V3_HIGH_VENUE_ID,
             params: v3Params
         });
@@ -263,7 +264,7 @@ contract AdaptiveLPVaultHandler is VenueTestHelper {
             || v3Mid.adapter.hasPosition() || v3High.adapter.hasPosition());
     }
 
-    function _emptyWithdrawalParams() internal pure returns (AdaptiveLPVault.VenueWithdrawalParams[] memory params) {
-        params = new AdaptiveLPVault.VenueWithdrawalParams[](0);
+    function _emptyWithdrawalParams() internal pure returns (VenueWithdrawalParams[] memory params) {
+        params = new VenueWithdrawalParams[](0);
     }
 }

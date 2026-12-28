@@ -5,6 +5,7 @@ import "forge-std/Test.sol";
 import "../../src/vault/AdaptiveLPVault.sol";
 import "../../src/adapters/UniswapV3Adapter.sol";
 import "../../src/risk/V3Valuator.sol";
+import "../../src/interfaces/ICoreInterfaces.sol";
 import "../mocks/MockTokens.sol";
 import "../mocks/MockOracles.sol";
 import "../mocks/MockUniswapV3.sol";
@@ -143,8 +144,8 @@ contract RebalanceV3Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
         bytes memory newParams = _defaultV3Params(newTickLower, newTickUpper);
         RebalanceTypes.RebalanceTarget[] memory targets = _buildSingleTarget(V3_LOW_VENUE_ID, amount0, amount1, newParams);
 
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](1);
-        withdrawalParams[0] = AdaptiveLPVault.VenueWithdrawalParams({
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](1);
+        withdrawalParams[0] = VenueWithdrawalParams({
             venueId: V3_LOW_VENUE_ID,
             params: _v3Params(0, 0, block.timestamp + 1, tickLower, tickUpper)
         });
@@ -181,8 +182,8 @@ contract RebalanceV3Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
         uint256 amount0Min = amount0 / 2;
         uint256 amount1Min = amount1 / 2;
         uint256 deadline = block.timestamp + 1 hours;
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](1);
-        withdrawalParams[0] = AdaptiveLPVault.VenueWithdrawalParams({
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](1);
+        withdrawalParams[0] = VenueWithdrawalParams({
             venueId: V3_LOW_VENUE_ID,
             params: _v3Params(amount0Min, amount1Min, deadline, tickLower, tickUpper)
         });
@@ -229,8 +230,8 @@ contract RebalanceV3Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
         (uint256 poolAmount0Out, uint256 poolAmount1Out) = _mapPoolAmounts(token0, token1, amount0 / 2, amount1 / 2);
         positionManager.setNextDecreaseResult(poolAmount0Out, poolAmount1Out);
 
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](1);
-        withdrawalParams[0] = AdaptiveLPVault.VenueWithdrawalParams({
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](1);
+        withdrawalParams[0] = VenueWithdrawalParams({
             venueId: V3_LOW_VENUE_ID,
             params: _v3Params(
                 0,

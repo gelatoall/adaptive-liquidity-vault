@@ -12,7 +12,7 @@ import "@openzeppelin/contracts/utils/math/Math.sol";
 import "../libraries/VaultMath.sol";
 import "../libraries/RebalanceTypes.sol";
 import {IVenueAdapter, IVenueValuator} from "../interfaces/IVenueAdapter.sol";
-import {IPriceOracle, IVolatilityOracle, IRebalanceStrategy, IRedemptionManager} from "../interfaces/ICoreInterfaces.sol";
+import {IPriceOracle, IVolatilityOracle, IRebalanceStrategy, IRedemptionManager, VenueWithdrawalParams} from "../interfaces/ICoreInterfaces.sol";
 
 /// @title AdaptiveLPVault
 /// @notice Minimal two-asset vault that mints ERC20 shares against deposited assets.
@@ -46,12 +46,6 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
         IVenueAdapter adapter;
         bool enabled;
         bytes32 label;      // optional, eg: "V2", "V3_005", "V3_030", "V3_100"
-    }
-
-    /// @notice Venue-specific withdrawal execution params used during user redemptions.
-    struct VenueWithdrawalParams {
-        uint256 venueId;
-        bytes params;
     }
 
     /// @notice Execution guards for strategy-driven rebalances.
@@ -440,7 +434,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
     error RedeemProcessingActive();
     /// @notice Thrown when a deployment would leave insufficient idle value.
     error IdleBufferViolation(uint256 requiredIdleValue, uint256 idleValueAfter);
-    /// @notice Thrown when vault share supply changes during an active funding round.
+    /// @notice Thrown when share supply changes during a queued redemption.
     error RedeemShareSupplyChanged();
 
     // ============================================
@@ -460,7 +454,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
         _;
     }
 
-    /// @dev Prevents operations that could change supply, idle balances, or venue positions during request funding.
+    /// @dev Protects supply, idle balances, and positions during queued settlement.
     modifier whenNoRedemptionProcessing() {
         if (_isRedemptionProcessing()) {
             revert RedeemProcessingActive();
@@ -639,7 +633,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
 
     /// @notice Accrues elapsed management fees by minting vault shares to the configured recipient.
     /// @dev Permissionless. A call charges at most one year since the prior accrual and waives any
-    ///      older elapsed time. It is blocked while queued redemption funding has frozen share supply.
+    ///      older elapsed time. Accrual is blocked during queued settlement.
     /// @return feeShares Vault shares minted to the configured fee recipient.
     function accrueManagementFee() external nonReentrant whenNoRedemptionProcessing returns (uint256 feeShares) {
         return _accrueManagementFee();
@@ -656,7 +650,7 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
     /// @param venueId Venue funding the active request.
     /// @param liquidity Snapshotted venue liquidity allocated to the request.
     /// @param requestShares Shares escrowed by the active request.
-    /// @param totalSharesSnapshot Total share supply captured when request funding began.
+    /// @param totalSharesSnapshot Share supply after fee accrual and before withdrawals.
     /// @param params Venue-specific remove-liquidity constraints.
     /// @return requestAmount0 Actual token0 amount attributed to the request.
     /// @return requestAmount1 Actual token1 amount attributed to the request.
@@ -679,8 +673,8 @@ contract AdaptiveLPVault is ERC20, Ownable2Step, ReentrancyGuard, Pausable {
         requestAmount1 = requestFees1 + removed1;
     }
 
-    /// @notice Settles an active asynchronous redemption using its request-specific funded amounts.
-    /// @dev Verifies the activation-time supply snapshot, burns manager-escrowed shares, and transfers
+    /// @notice Burns escrowed shares and pays the queued redemption proceeds.
+    /// @dev Verifies the supply snapshot, burns manager-escrowed shares, and transfers
     ///      the exact amounts supplied by the redemption manager to `receiver`.
     function settleQueuedRedeem(
         uint256 shares,

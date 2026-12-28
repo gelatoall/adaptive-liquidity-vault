@@ -12,6 +12,7 @@ import "../base/VaultTestHelper.sol";
 import "../base/VenueTestHelper.sol";
 import "../../src/risk/V3Valuator.sol";
 import "../../src/vault/RedemptionManager.sol";
+import {VenueWithdrawalParams} from "../../src/interfaces/ICoreInterfaces.sol";
 
 /// @title VaultV3IntegrationTest
 /// @notice Integration tests for `AdaptiveLPVault` wired to `UniswapV3Adapter`.
@@ -95,6 +96,24 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
     /// @notice Returns the previous and next queue links for a redemption request.
     function _getRedeemRequestLinks(uint256 requestId) internal view returns (uint256 previousRequestId, uint256 nextRequestId) {
         (,,,, previousRequestId, nextRequestId,) = redemptionManager.redeemRequests(requestId);
+    }
+
+    /// @dev Builds withdrawal parameters for the V3 position.
+    function _v3WithdrawalParams(
+        uint256 deadline
+    ) internal view returns (VenueWithdrawalParams[] memory params) {
+        params = new VenueWithdrawalParams[](1);
+
+        params[0] = VenueWithdrawalParams(
+            V3_LOW_VENUE_ID,
+            _v3Params(0, 0, deadline, tickLower, tickUpper)
+        );
+    }
+
+    /// @dev Configures V3 withdrawal amounts in pool token order.
+    function _setV3WithdrawalResult(uint256 amount0, uint256 amount1) internal {
+        (uint256 pool0, uint256 pool1) = _mapPoolAmounts(token0, token1, amount0, amount1);
+        positionManager.setNextDecreaseResult(pool0, pool1);
     }
 
     /// @notice Verifies idle vault funds can be deployed into V3.
@@ -476,84 +495,45 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         uint256 bobSharesAfterRequest = vault.balanceOf(bob);
         assertGt(bobSharesAfterRequest, bobShares);
 
-        assertEq(vault.balanceOf(alice), 0);
         assertEq(vault.balanceOf(address(redemptionManager)), aliceShares);
         assertEq(redemptionManager.redeemQueueHead(), requestId);
-        assertEq(redemptionManager.redeemQueueTail(), requestId);
-        assertEq(redemptionManager.totalPendingRedeemShares(), aliceShares);
-        assertEq(uint256(_getRedeemRequestStatus(requestId)), uint256(RedemptionManager.RedeemRequestStatus.PENDING));
 
-        // Let additional fees accrue before activation takes the funding-round supply snapshot.
+        // Let management fees accrue while the request is queued.
         vm.warp(block.timestamp + 2 days);
-        uint256 bobSharesBeforeActivation = vault.balanceOf(bob);
-        // Activating the queue head reserves future idle liquidity for this request.
-        redemptionManager.activateNextRedeemRequest();
-        assertGt(vault.balanceOf(bob), bobSharesBeforeActivation);
-        assertEq(redemptionManager.activeRedeemRequestId(), requestId);
-        assertEq(uint256(_getRedeemRequestStatus(requestId)), uint256(RedemptionManager.RedeemRequestStatus.PROCESSING));
+        oracle.setPrices(1e18, 1e18);
 
-        // Synchronous redemption is blocked while a request is processing.
-        vm.prank(bob);
-        vm.expectRevert(AdaptiveLPVault.RedeemProcessingActive.selector);
-        vault.redeem(bobShares, bob, bob, 0, 0);
+        uint256 principal0 = 0.9 ether;
+        uint256 principal1 = 1800e6;
 
-        // New venue deployment is also blocked while processing.
-        vm.expectRevert(AdaptiveLPVault.RedeemProcessingActive.selector);
-        vault.deployToVenue(V3_LOW_VENUE_ID, 0, 0, "");
+        _setV3WithdrawalResult(principal0, principal1);
 
-        // The owner can recover from a premature activation.
-        redemptionManager.deactivateRedeemRequest();
-        assertEq(redemptionManager.activeRedeemRequestId(), 0);
-        assertEq(redemptionManager.redeemQueueHead(), requestId);
-        assertEq(uint256(_getRedeemRequestStatus(requestId)), uint256(RedemptionManager.RedeemRequestStatus.PENDING));
+        redemptionManager.processNextRedeemRequest(_v3WithdrawalParams(deadline));
 
-        // Reactivate the same queue-head request.
-        redemptionManager.activateNextRedeemRequest();
+        // Reconstruct the supply after fee accrual and before burning shares.
+        uint256 supply = vault.totalSupply() + aliceShares;
 
-        (, uint256 fundingRoundId, uint256 totalSharesSnapshot,,,,) = redemptionManager.activeFunding();
-        assertEq(totalSharesSnapshot, vault.totalSupply());
+        assertGt(vault.balanceOf(bob), bobSharesAfterRequest);
 
-        // Manager has snapshotted the proportional V3 liquidity owed to Alice.
-        uint256 liquidityToWithdraw = redemptionManager.fundingLiquidity(fundingRoundId, V3_LOW_VENUE_ID);
+        uint256 userFee0 = fee0 * aliceShares / supply;
+        uint256 userFee1 = fee1 * aliceShares / supply;
 
-        uint256 expectedPrincipal0Out = totalAmount0 * liquidityToWithdraw / liquidity;
-        uint256 expectedPrincipal1Out = totalAmount1 * liquidityToWithdraw / liquidity;
-        uint256 expectedFee0Out = fee0 * aliceShares / totalSharesSnapshot;
-        uint256 expectedFee1Out = fee1 * aliceShares / totalSharesSnapshot;
-        uint256 expectedRequestAmount0Out = expectedPrincipal0Out + expectedFee0Out;
-        uint256 expectedRequestAmount1Out = expectedPrincipal1Out + expectedFee1Out;
+        assertEq(token0.balanceOf(alice), principal0 + userFee0);
+        assertEq(token1.balanceOf(alice), principal1 + userFee1);
 
-        (uint256 poolAmount0, uint256 poolAmount1) = _mapPoolAmounts(token0, token1, expectedPrincipal0Out, expectedPrincipal1Out);
-        positionManager.setNextDecreaseResult(poolAmount0, poolAmount1);
+        // Remaining fees belong to the vault.
+        assertEq(token0.balanceOf(address(vault)), fee0 - userFee0);
+        assertEq(token1.balanceOf(address(vault)), fee1 - userFee1);
 
-        redemptionManager.fundActiveRedeemRequest(V3_LOW_VENUE_ID, _v3Params(0, 0, deadline, tickLower, tickUpper));
-        assertEq(token0.balanceOf(address(vault)), expectedPrincipal0Out + fee0);
-        assertEq(token1.balanceOf(address(vault)), expectedPrincipal1Out + fee1);
+        uint256 liquidityToWithdraw = liquidity * aliceShares / supply;
+
         assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), liquidity - liquidityToWithdraw);
-
-        // Processing is permissionless after activation, so Bob can settle it.
-        vm.prank(bob);
-        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest();
-
-        // Settlement uses exactly the amounts reserved during request funding.
-        assertEq(amount0Out, expectedRequestAmount0Out);
-        assertEq(amount1Out, expectedRequestAmount1Out);
-
-        // Alice receives the exact amounts accumulated for her request.
-        assertEq(token0.balanceOf(alice), amount0Out);
-        assertEq(token1.balanceOf(alice), amount1Out);
-
-        assertEq(token0.balanceOf(address(vault)), fee0 - expectedFee0Out);
-        assertEq(token1.balanceOf(address(vault)), fee1 - expectedFee1Out);
-
-        // Escrowed shares were burned and the request was removed from the queue.
         assertEq(vault.balanceOf(address(redemptionManager)), 0);
-        assertEq(redemptionManager.activeRedeemRequestId(), 0);
         assertEq(redemptionManager.redeemQueueHead(), 0);
-        assertEq(redemptionManager.redeemQueueTail(), 0);
-        assertEq(redemptionManager.totalPendingRedeemShares(), 0);
-
-        assertEq(uint256(_getRedeemRequestStatus(requestId)), uint256(RedemptionManager.RedeemRequestStatus.PROCESSED));
+        assertFalse(redemptionManager.isProcessing());
+        assertEq(
+            uint256(_getRedeemRequestStatus(requestId)),
+            uint256(RedemptionManager.RedeemRequestStatus.PROCESSED)
+        );
     }
 
     /// @notice Verifies redeeming all user-held shares distributes V3 owed tokens pro rata.
@@ -582,37 +562,29 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         uint256 requestId = redemptionManager.requestRedeem(aliceShares, alice, deadline);
         vm.stopPrank();
 
-        redemptionManager.activateNextRedeemRequest();
+        uint256 supply = vault.totalSupply();
+        uint256 liquidityToWithdraw = liquidity * aliceShares / supply;
 
-        (, uint256 fundingRoundId, uint256 totalSharesSnapshot,,,,) = redemptionManager.activeFunding();
-        uint256 liquidityToWithdraw = redemptionManager.fundingLiquidity(fundingRoundId, V3_LOW_VENUE_ID);
         assertLt(liquidityToWithdraw, liquidity);
 
-        uint256 expectedPrincipal0Out = amount0 * liquidityToWithdraw / liquidity;
-        uint256 expectedPrincipal1Out = amount1 * liquidityToWithdraw / liquidity;
+        uint256 principal0 = amount0 * liquidityToWithdraw / liquidity;
+        uint256 principal1 = amount1 * liquidityToWithdraw / liquidity;
+        uint256 userFee0 = fee0 * aliceShares / supply;
+        uint256 userFee1 = fee1 * aliceShares / supply;
 
-        // Locked shares retain their small proportional share of the owed fees.
-        uint256 expectedFee0Out = fee0 * aliceShares / totalSharesSnapshot;
-        uint256 expectedFee1Out = fee1 * aliceShares / totalSharesSnapshot;
-        (uint256 poolAmount0, uint256 poolAmount1) = _mapPoolAmounts(token0, token1, expectedPrincipal0Out, expectedPrincipal1Out);
-        positionManager.setNextDecreaseResult(poolAmount0, poolAmount1);
+        _setV3WithdrawalResult(principal0, principal1);
+        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest(_v3WithdrawalParams(deadline));
 
-        redemptionManager.fundActiveRedeemRequest(V3_LOW_VENUE_ID, _v3Params(0, 0, deadline, tickLower, tickUpper));
-
-        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest();
-
-        assertEq(amount0Out, expectedPrincipal0Out + expectedFee0Out);
-        assertEq(amount1Out, expectedPrincipal1Out + expectedFee1Out);
-
-        assertEq(vault.balanceOf(alice), 0);
+        assertEq(amount0Out, principal0 + userFee0);
+        assertEq(amount1Out, principal1 + userFee1);
         assertEq(vault.totalSupply(), vault.MINIMUM_LOCKED_SHARES());
         assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), liquidity - liquidityToWithdraw);
-        assertTrue(adapter.hasPosition());
-
-        // Locked shares retain their proportional fee share, plus any rounding remainder.
-        assertEq(token0.balanceOf(address(vault)), fee0 - expectedFee0Out);
-        assertEq(token1.balanceOf(address(vault)), fee1 - expectedFee1Out);
-        assertEq(uint256(_getRedeemRequestStatus(requestId)), uint256(RedemptionManager.RedeemRequestStatus.PROCESSED));
+        assertEq(token0.balanceOf(address(vault)), fee0 - userFee0);
+        assertEq(token1.balanceOf(address(vault)), fee1 - userFee1);
+        assertEq(
+            uint256(_getRedeemRequestStatus(requestId)),
+            uint256(RedemptionManager.RedeemRequestStatus.PROCESSED)
+        );
     }
 
     /// @notice Verifies a small redemption settles through the queue when all assets are deployed to V3.
@@ -642,35 +614,26 @@ contract VaultV3IntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         uint256 requestId = redemptionManager.requestRedeem(aliceShares, alice, deadline);
         vm.stopPrank();
 
-        redemptionManager.activateNextRedeemRequest();
+        uint256 supply = vault.totalSupply();
+        uint256 liquidityToWithdraw = liquidity * aliceShares / supply;
 
-        (, uint256 fundingRoundId, uint256 totalSharesSnapshot,,,,) = redemptionManager.activeFunding();
-        // Alice owns less than 1% of the active supply, but her venue liquidity is nonzero.
-        assertLt(aliceShares * 100, totalSharesSnapshot);
-
-        uint256 liquidityToWithdraw = redemptionManager.fundingLiquidity(fundingRoundId, V3_LOW_VENUE_ID);
+        // Alice owns less than 1% of the vault.
+        assertLt(aliceShares * 100, supply);
         assertGt(liquidityToWithdraw, 0);
-        assertLt(liquidityToWithdraw, liquidity);
 
-        uint256 expectedAmount0Out = totalAmount0 * liquidityToWithdraw / liquidity;
-        uint256 expectedAmount1Out = totalAmount1 * liquidityToWithdraw / liquidity;
+        uint256 expected0 = totalAmount0 * liquidityToWithdraw / liquidity;
+        uint256 expected1 = totalAmount1 * liquidityToWithdraw / liquidity;
 
-        (uint256 poolAmount0, uint256 poolAmount1) = _mapPoolAmounts(token0, token1, expectedAmount0Out, expectedAmount1Out);
-        positionManager.setNextDecreaseResult(poolAmount0, poolAmount1);
-        redemptionManager.fundActiveRedeemRequest(V3_LOW_VENUE_ID, _v3Params(0, 0, deadline, tickLower, tickUpper));
+        _setV3WithdrawalResult(expected0, expected1);
+        redemptionManager.processNextRedeemRequest(_v3WithdrawalParams(deadline));
 
-        // Anyone may settle once funding is complete.
-        vm.prank(bob);
-        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest();
-
-        assertEq(amount0Out, expectedAmount0Out);
-        assertEq(amount1Out, expectedAmount1Out);
-        assertEq(token0.balanceOf(alice), amount0Out);
-        assertEq(token1.balanceOf(alice), amount1Out);
-
-        assertEq(vault.balanceOf(alice), 0);
-        assertTrue(adapter.hasPosition());
-        assertEq(uint256(_getRedeemRequestStatus(requestId)), uint256(RedemptionManager.RedeemRequestStatus.PROCESSED));
+        assertEq(token0.balanceOf(alice), expected0);
+        assertEq(token1.balanceOf(alice), expected1);
+        assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), liquidity - liquidityToWithdraw);
+        assertEq(
+            uint256(_getRedeemRequestStatus(requestId)),
+            uint256(RedemptionManager.RedeemRequestStatus.PROCESSED)
+        );
     }
 
     /// @notice Verifies cancelling a middle request preserves the redemption queue links.

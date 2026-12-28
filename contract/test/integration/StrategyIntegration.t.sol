@@ -8,7 +8,7 @@ import "../../src/adapters/UniswapV2Adapter.sol";
 import "../base/FixedWeightStrategy.sol";
 import "../../src/strategies/AdaptiveRebalanceStrategy.sol";
 import {PriceChangeVolatilityOracle, V3TwapVolatilityOracle} from "../../src/oracles/VolatilityOracle.sol";
-import {ISlippageController} from "../../src/interfaces/ICoreInterfaces.sol";
+import {ISlippageController, VenueWithdrawalParams} from "../../src/interfaces/ICoreInterfaces.sol";
 import "../../src/risk/SlippageController.sol";
 import "../../src/risk/V2Valuator.sol";
 import "../../src/risk/V3Valuator.sol";
@@ -641,8 +641,8 @@ contract StrategyIntegrationTest is Test, VaultTestHelper, VenueTestHelper {
         uint256 amount0Min = 9 ether;
         uint256 amount1Min = 18e6;
         uint256 deadline = block.timestamp + 300;
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](1);
-        withdrawalParams[0] = AdaptiveLPVault.VenueWithdrawalParams({
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](1);
+        withdrawalParams[0] = VenueWithdrawalParams({
             venueId: V3_LOW_VENUE_ID,
             params: _v3Params(amount0Min, amount1Min, deadline, tickLower, tickUpper)
         });

@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import "forge-std/Test.sol";
 import "../mocks/MockTokens.sol";
 import "../../src/vault/AdaptiveLPVault.sol";
-import {IPriceOracle} from "../../src/interfaces/ICoreInterfaces.sol";
+import "../../src/interfaces/ICoreInterfaces.sol";
 import "../mocks/MockOracles.sol";
 
 abstract contract VaultTestHelper is Test {
@@ -66,9 +66,9 @@ abstract contract VaultTestHelper is Test {
 
     /// @notice Returns an empty redeem withdrawal params array for tests that do not exercise adapter slippage.
     function _emptyWithdrawalParams() internal pure returns (
-        AdaptiveLPVault.VenueWithdrawalParams[] memory params
+        VenueWithdrawalParams[] memory params
     ){
-        params = new AdaptiveLPVault.VenueWithdrawalParams[](0);
+        params = new VenueWithdrawalParams[](0);
     }
 
     function _configureMirroredPriceOracles(

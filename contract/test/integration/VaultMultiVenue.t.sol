@@ -8,6 +8,7 @@ import "../../src/adapters/UniswapV3Adapter.sol";
 import "../../src/risk/V2Valuator.sol";
 import "../../src/risk/V3Valuator.sol";
 import "../../src/vault/RedemptionManager.sol";
+import "../../src/interfaces/ICoreInterfaces.sol";
 import "../mocks/MockTokens.sol";
 import "../mocks/MockOracles.sol";
 import "../mocks/MockUniswapV2.sol";
@@ -179,6 +180,23 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         vm.stopPrank();
     }
 
+    /// @dev Builds withdrawal parameters for V2 and V3 Low.
+    function _v2V3WithdrawalParams(
+        uint256 deadline
+    ) internal view returns (VenueWithdrawalParams[] memory params) {
+        params = new VenueWithdrawalParams[](2);
+
+        params[0] = VenueWithdrawalParams(
+            V2_VENUE_ID,
+            ""
+        );
+
+        params[1] = VenueWithdrawalParams(
+            V3_LOW_VENUE_ID,
+            _v3Params(0, 0, deadline, tickLower, tickUpper)
+        );
+    }
+
     /// @notice Verifies the full Uniswap venue set uses one V2 adapter plus one V3 adapter per fee tier.
     function test_SetVenue_RegistersFullUniswapVenueSet() public {
         // deploy V3 mid venue
@@ -324,6 +342,36 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         assertEq(token1.balanceOf(address(vault)), V2_AMOUNT1);
     }
 
+    /// @notice Rejects settlement attempts from unauthorized callers.
+    function test_AsyncRedeem_RevertsForUnauthorizedCaller() public {
+        VenueWithdrawalParams[] memory params = _emptyWithdrawalParams();
+
+        vm.startPrank(bob);
+        vm.expectRevert(RedemptionManager.NotOwnerOrKeeper.selector);
+        redemptionManager.processNextRedeemRequest(params);
+        vm.stopPrank();
+    }
+
+    /// @notice Rejects settlement when a nonempty venue has no withdrawal parameters.
+    function test_AsyncRedeem_RevertsWhenWithdrawalParamsMissing() public {
+        (uint256 shares,) = _seedV2AndV3();
+        pairV2.setReserves(uint112(V2_AMOUNT0), uint112(V2_AMOUNT1));
+        uint256 deadline = block.timestamp + 1 hours;
+        uint256 requestId = _queueRedeem(alice, alice, shares, deadline);
+
+        VenueWithdrawalParams[] memory params = _emptyWithdrawalParams();
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                RedemptionManager.MissingWithdrawalParams.selector,
+                V2_VENUE_ID
+            )
+        );
+
+        redemptionManager.processNextRedeemRequest(params);
+
+        assertEq(redemptionManager.redeemQueueHead(), requestId);
+    }
+
     /// @notice Rejects dust requests and accepts the exact minimum.
     function test_AsyncRedeem_RejectsDustBeforeEscrowAndAcceptsExactMinimum() public {
         _seedV2AndV3WithSmallLiquidity();
@@ -347,6 +395,24 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         assertEq(vault.balanceOf(address(redemptionManager)), 2 ether);
     }
 
+    /// @notice Anyone can expire a pending request and return its shares.
+    function test_AsyncRedeem_ExpiresPendingRequest() public {
+        (uint256 shares,) = _seedV2AndV3();
+
+        pairV2.setReserves(uint112(V2_AMOUNT0), uint112(V2_AMOUNT1));
+        uint256 deadline = block.timestamp + 1 hours;
+        uint256 id = _queueRedeem(alice, bob, shares, deadline);
+
+        vm.warp(deadline + 1);
+
+        vm.prank(bob);
+        redemptionManager.expireRedeemRequest(id);
+                
+        assertEq(vault.balanceOf(alice), shares);
+        assertEq(redemptionManager.redeemQueueHead(), 0);
+        assertEq(uint256(_getRedeemRequestStatus(id)), uint256(RedemptionManager.RedeemRequestStatus.EXPIRED));
+    }
+
     /// @notice Verifies that an invalid queue head is refunded without blocking the next request.
     function test_AsyncRedeem_RefundsNewlyInvalidHeadAndPreservesNextRequest() public {
         _seedV2AndV3WithSmallLiquidity();
@@ -366,8 +432,8 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         assertEq(vault.venueLiquidity(V2_VENUE_ID), 9);
 
-        // Only Alice's V2 allocation rounds to zero.
-        redemptionManager.activateNextRedeemRequest();
+        // Alice's V2 allocation rounds to zero.
+        redemptionManager.processNextRedeemRequest(_v2V3WithdrawalParams(deadline));
 
         assertEq(vault.balanceOf(alice), aliceSharesBefore);
         assertEq(vault.balanceOf(address(redemptionManager)), 6 ether);
@@ -380,9 +446,16 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         assertEq(previousId, 0);
         assertEq(redemptionManager.redeemQueueHead(), bobId);
 
-        redemptionManager.activateNextRedeemRequest();
+        // Bob's request can settle after Alice's refund.
+        routerV2.setNextRemoveLiquidityResult(1 ether, 1e6);
+        (uint256 pool0, uint256 pool1) = _mapPoolAmounts(token0, token1, 1 ether, 1e6);
+        positionManagerV3Low.setNextDecreaseResult(pool0, pool1);
 
-        assertEq(redemptionManager.activeRedeemRequestId(), bobId);
+        redemptionManager.processNextRedeemRequest(_v2V3WithdrawalParams(deadline));
+
+        assertEq(uint256(_getRedeemRequestStatus(bobId)), uint256(RedemptionManager.RedeemRequestStatus.PROCESSED));
+        assertEq(redemptionManager.redeemQueueHead(), 0);
+        assertEq(vault.balanceOf(address(redemptionManager)), 0);
 
         // Prevent double refunds.
         vm.startPrank(alice);
@@ -391,94 +464,44 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         vm.stopPrank();
     }
 
-    /// @notice Verifies a queued redemption survives one venue failure and settles after both venues return funds.
-    function test_AsyncRedeem_SettlesAfterMultiVenueLiquidityReturnsSeparately() public {
-        (uint256 aliceShares, uint256 v3Liquidity) = _seedV2AndV3();
+    /// @notice A failed V3 withdrawal rolls back V2 and leaves the request retryable.
+    function test_AsyncRedeem_RollsBackWhenSecondVenueFails() public {
+        (uint256 shares,) = _seedV2AndV3();
         pairV2.setReserves(uint112(V2_AMOUNT0), uint112(V2_AMOUNT1));
+
         uint256 deadline = block.timestamp + 1 hours;
-        uint256 requestId = _queueRedeem(alice, alice, aliceShares, deadline);
-        redemptionManager.activateNextRedeemRequest();
+        uint256 id = _queueRedeem(alice, alice, shares, deadline);
+        uint256 lpBefore = pairV2.balanceOf(address(adapterV2));
 
-        assertEq(redemptionManager.activeRedeemRequestId(), requestId);
+        routerV2.setNextRemoveLiquidityResult(1 ether, 1e6);
+        (uint256 pool0, uint256 pool1) = _mapPoolAmounts(token0, token1, 1 ether, 1e6);
+        positionManagerV3Low.setNextDecreaseResult(pool0, pool1);
 
-        (uint256 fundingRequestId, uint256 fundingRoundId, uint256 totalSharesSnapshot, uint256 reservedAmount0,
-            uint256 reservedAmount1, uint256 pendingVenueCount, uint256 fundedVenueCount) = redemptionManager.activeFunding();
+        VenueWithdrawalParams[] memory params = _v2V3WithdrawalParams(deadline);
 
-        assertEq(fundingRequestId, requestId);
-        assertEq(totalSharesSnapshot, vault.totalSupply());
-        assertEq(reservedAmount0, 0);
-        assertEq(reservedAmount1, 0);
-        assertEq(pendingVenueCount, 2);
-        assertEq(fundedVenueCount, 0);
+        // Force V3 to revert after the V2 withdrawal.
+        params[1].params = _v3Params(0, 0, deadline, tickLower, tickLower);
 
-        // Activation snapshots the proportional liquidity required from each venue.
-        uint256 v2LiquidityToWithdraw = redemptionManager.fundingLiquidity(fundingRoundId, V2_VENUE_ID);
-        uint256 v3LiquidityToWithdraw = redemptionManager.fundingLiquidity(fundingRoundId, V3_LOW_VENUE_ID);
+        vm.expectRevert(UniswapV3Adapter.InvalidTicks.selector);
+        redemptionManager.processNextRedeemRequest(params);
 
-        // Simulate a temporary V2 failure: attempting to withdraw V2 must revert without changing its position.
-        routerV2.setRevertOnRemoveLiquidity(true);
-
-        vm.expectRevert(MockUniswapV2Router.MockRemoveLiquidityFailed.selector);
-        redemptionManager.fundActiveRedeemRequest(V2_VENUE_ID, "");
-
-        // V2 remains deployed after its isolated withdrawal call fails.
+        assertEq(pairV2.balanceOf(address(adapterV2)), lpBefore);
         assertEq(vault.venueLiquidity(V2_VENUE_ID), V2_LIQUIDITY);
-        assertTrue(adapterV2.hasPosition());
+        assertEq(vault.balanceOf(address(redemptionManager)), shares);
+        assertEq(redemptionManager.redeemQueueHead(), id);
+        assertFalse(redemptionManager.isProcessing());
+        assertEq(uint256(_getRedeemRequestStatus(id)), uint256(RedemptionManager.RedeemRequestStatus.PENDING));
 
-        // V3 can still fund its part of the request in a separate transaction.
-        uint256 expectedV3Amount0 = V3_AMOUNT0 * v3LiquidityToWithdraw / v3Liquidity;
-        uint256 expectedV3Amount1 = V3_AMOUNT1 * v3LiquidityToWithdraw / v3Liquidity;
+        // Retry the same request with a valid V3 range.
+        redemptionManager.processNextRedeemRequest(_v2V3WithdrawalParams(deadline));
 
-        (uint256 poolAmount0, uint256 poolAmount1) = _mapPoolAmounts(token0, token1, expectedV3Amount0, expectedV3Amount1);
-        positionManagerV3Low.setNextDecreaseResult(poolAmount0, poolAmount1);
-        redemptionManager.fundActiveRedeemRequest(V3_LOW_VENUE_ID, _v3Params(0, 0, deadline, tickLower, tickUpper));
-
-        assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), v3Liquidity - v3LiquidityToWithdraw);
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), V2_LIQUIDITY);
-        assertEq(token0.balanceOf(address(vault)), expectedV3Amount0);
-        assertEq(token1.balanceOf(address(vault)), expectedV3Amount1);
-
-        vm.expectRevert(RedemptionManager.RedeemFundingIncomplete.selector);
-        redemptionManager.processNextRedeemRequest();
-
-        // Failed settlement does not burn Alice's escrowed shares or remove her request from the queue.
-        assertEq(redemptionManager.activeRedeemRequestId(), requestId);
-        assertEq(redemptionManager.redeemQueueHead(), requestId);
-        assertEq(vault.balanceOf(address(redemptionManager)), aliceShares);
-
-        routerV2.setRevertOnRemoveLiquidity(false);
-        uint256 expectedV2Amount0 = V2_AMOUNT0 * v2LiquidityToWithdraw / V2_LIQUIDITY;
-        uint256 expectedV2Amount1 = V2_AMOUNT1 * v2LiquidityToWithdraw / V2_LIQUIDITY;
-
-        routerV2.setNextRemoveLiquidityResult(expectedV2Amount0, expectedV2Amount1);
-        redemptionManager.fundActiveRedeemRequest(V2_VENUE_ID, "");
-
-        assertEq(vault.venueLiquidity(V2_VENUE_ID), V2_LIQUIDITY - v2LiquidityToWithdraw);
-        assertEq(token0.balanceOf(address(vault)), expectedV2Amount0 + expectedV3Amount0);
-        assertEq(token1.balanceOf(address(vault)), expectedV2Amount1 + expectedV3Amount1);
-
-        // With both venue positions returned to idle, any caller can now complete Alice's active request.
-        vm.prank(bob);
-        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest();
-
-        assertEq(amount0Out, expectedV2Amount0 + expectedV3Amount0);
-        assertEq(amount1Out, expectedV2Amount1 + expectedV3Amount1);
-
-        assertEq(token0.balanceOf(alice), amount0Out);
-        assertEq(token1.balanceOf(alice), amount1Out);
-        assertGt(amount0Out, 0);
-        assertGt(amount1Out, 0);
-
-        // Successful settlement burns the escrowed shares and clears the active one-item queue.
-        assertEq(vault.balanceOf(address(redemptionManager)), 0);
-        assertEq(redemptionManager.activeRedeemRequestId(), 0);
+        assertEq(token0.balanceOf(alice), 2 ether);
+        assertEq(token1.balanceOf(alice), 2e6);
         assertEq(redemptionManager.redeemQueueHead(), 0);
-        assertEq(redemptionManager.redeemQueueTail(), 0);
-        assertEq(redemptionManager.totalPendingRedeemShares(), 0);
     }
 
-    /// @notice Verifies a partial queued redemption sums independently rounded funding from V2 and V3 venues.
-    function test_AsyncRedeem_AccumulatesMultiVenueFundingWithRoundingDust() public {
+    /// @notice Verifies that each venue rounds its withdrawal independently.
+    function test_AsyncRedeem_SettlesWithRoundingDust() public {
         uint256 userAmount0 = 10 ether;
         uint256 userAmount1 = 20e6;
 
@@ -504,16 +527,12 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         uint256 requestId = _queueRedeem(alice, alice, aliceShares, deadline);
 
-        redemptionManager.activateNextRedeemRequest();
-
-        (, uint256 fundingRoundId,,,,,) = redemptionManager.activeFunding();
-
-        uint256 v2LiquidityToWithdraw = redemptionManager.fundingLiquidity(fundingRoundId, V2_VENUE_ID);
-        uint256 v3LiquidityToWithdraw = redemptionManager.fundingLiquidity(fundingRoundId, V3_LOW_VENUE_ID);
+        uint256 supply = vault.totalSupply();
+        uint256 v2LiquidityToWithdraw = v2Liquidity * aliceShares / supply;
+        uint256 v3LiquidityToWithdraw = v3Liquidity * aliceShares / supply;
 
         // 7 multiplied by Alice's slightly-less-than-half share ratio rounds down to 3.
         assertEq(v2LiquidityToWithdraw, 3);
-        assertEq(v2Liquidity - v2LiquidityToWithdraw, 4);
         assertGt(v3LiquidityToWithdraw, 0);
 
         uint256 expectedV2Amount0 = v2Amount0 * v2LiquidityToWithdraw / v2Liquidity;
@@ -522,18 +541,12 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         uint256 expectedV3Amount1 = v3Amount1 * v3LiquidityToWithdraw / v3Liquidity;
 
         routerV2.setNextRemoveLiquidityResult(expectedV2Amount0, expectedV2Amount1);
-        redemptionManager.fundActiveRedeemRequest(V2_VENUE_ID, "");
 
         (uint256 poolAmount0, uint256 poolAmount1) = _mapPoolAmounts(token0, token1, expectedV3Amount0, expectedV3Amount1);
         positionManagerV3Low.setNextDecreaseResult(poolAmount0, poolAmount1);
-        redemptionManager.fundActiveRedeemRequest(
-            V3_LOW_VENUE_ID,
-            _v3Params(0, 0, deadline, tickLower, tickUpper)
-        );
+        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest(_v2V3WithdrawalParams(deadline));
 
-        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest();
-
-        // Settlement uses the sum of each venue's actual rounded funding amount.
+        // Sum the amounts returned by both venues.
         assertEq(amount0Out, expectedV2Amount0 + expectedV3Amount0);
         assertEq(amount1Out, expectedV2Amount1 + expectedV3Amount1);
 
@@ -544,14 +557,10 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         // The V2 dust stays in the active V2 position rather than being overpaid.
         assertEq(vault.venueLiquidity(V2_VENUE_ID), v2Liquidity - v2LiquidityToWithdraw);
         assertEq(vault.venueLiquidity(V3_LOW_VENUE_ID), v3Liquidity - v3LiquidityToWithdraw);
-        assertTrue(adapterV2.hasPosition());
-        assertTrue(adapterV3Low.hasPosition());
-
-        assertEq(redemptionManager.activeRedeemRequestId(), 0);
         assertEq(uint256(_getRedeemRequestStatus(requestId)), uint256(RedemptionManager.RedeemRequestStatus.PROCESSED));
     }
 
-    /// @notice Verifies a partial queued redemption settles funding from two active V3 venues.
+    /// @notice Verifies that the keeper can settle a redemption across two V3 venues.
     function test_AsyncRedeem_SettlesAcrossMultipleV3Venues() public {
         uint256 userAmount0 = 10 ether;
         uint256 userAmount1 = 20e6;
@@ -596,12 +605,9 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         uint256 requestId = _queueRedeem(alice, alice, aliceShares, deadline);
 
-        redemptionManager.activateNextRedeemRequest();
-
-        (, uint256 fundingRoundId,,,,,) = redemptionManager.activeFunding();
-
-        uint256 lowLiquidityToWithdraw = redemptionManager.fundingLiquidity(fundingRoundId, V3_LOW_VENUE_ID);
-        uint256 midLiquidityToWithdraw = redemptionManager.fundingLiquidity(fundingRoundId, V3_MID_VENUE_ID);
+        uint256 supply = vault.totalSupply();
+        uint256 lowLiquidityToWithdraw = lowLiquidity * aliceShares / supply;
+        uint256 midLiquidityToWithdraw = midLiquidity * aliceShares / supply;
 
         // Both V3 positions must supply a nonzero proportional amount.
         assertGt(lowLiquidityToWithdraw, 0);
@@ -615,21 +621,20 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
 
         (uint256 lowPoolAmount0, uint256 lowPoolAmount1) = _mapPoolAmounts(token0, token1, expectedLowAmount0, expectedLowAmount1);
         positionManagerV3Low.setNextDecreaseResult(lowPoolAmount0, lowPoolAmount1);
-        redemptionManager.fundActiveRedeemRequest(
-            V3_LOW_VENUE_ID,
-            _v3Params(0, 0, deadline, tickLower, tickUpper)
-        );
 
         (uint256 midPoolAmount0, uint256 midPoolAmount1) = _mapPoolAmounts(token0, token1, expectedMidAmount0, expectedMidAmount1);
         positionManagerV3Mid.setNextDecreaseResult(midPoolAmount0, midPoolAmount1);
-        redemptionManager.fundActiveRedeemRequest(
-            V3_MID_VENUE_ID,
-            _v3Params(0, 0, deadline, tickLower, tickUpper)
-        );
 
-        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest();
+        bytes memory v3Params = _v3Params(0, 0, deadline, tickLower, tickUpper);
+        VenueWithdrawalParams[] memory params = new VenueWithdrawalParams[](2);
+        params[0] = VenueWithdrawalParams(V3_LOW_VENUE_ID, v3Params);
+        params[1] = VenueWithdrawalParams(V3_MID_VENUE_ID, v3Params);
 
-        // Settlement combines the actual funding from both V3 positions.
+        vault.setKeeper(bob);
+        vm.prank(bob);
+        (uint256 amount0Out, uint256 amount1Out) = redemptionManager.processNextRedeemRequest(params);
+
+        // Alice receives the proceeds even though Bob submitted the transaction.
         assertEq(amount0Out, expectedLowAmount0 + expectedMidAmount0);
         assertEq(amount1Out, expectedLowAmount1 + expectedMidAmount1);
 

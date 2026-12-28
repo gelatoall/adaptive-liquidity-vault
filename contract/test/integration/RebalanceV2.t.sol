@@ -9,6 +9,7 @@ import "../mocks/MockOracles.sol";
 import "../../src/vault/AdaptiveLPVault.sol";
 import "../../src/adapters/UniswapV2Adapter.sol";
 import "../../src/risk/V2Valuator.sol";
+import "../../src/interfaces/ICoreInterfaces.sol";
 import "../base/VaultTestHelper.sol";
 import "../base/VenueTestHelper.sol";
 import "../base/RebalanceTestHelper.sol";
@@ -119,8 +120,8 @@ contract RebalanceV2Test is Test, VaultTestHelper, VenueTestHelper, RebalanceTes
         uint256 amount0Min = amount0 / 2;
         uint256 amount1Min = amount1 / 2;
         uint256 deadline = block.timestamp + 1 hours;
-        AdaptiveLPVault.VenueWithdrawalParams[] memory withdrawalParams = new AdaptiveLPVault.VenueWithdrawalParams[](1);
-        withdrawalParams[0] = AdaptiveLPVault.VenueWithdrawalParams({
+        VenueWithdrawalParams[] memory withdrawalParams = new VenueWithdrawalParams[](1);
+        withdrawalParams[0] = VenueWithdrawalParams({
             venueId: V2_VENUE_ID,
             params: abi.encode(amount0Min, amount1Min, deadline)
         });

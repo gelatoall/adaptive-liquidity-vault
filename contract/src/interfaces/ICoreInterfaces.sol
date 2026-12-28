@@ -3,6 +3,12 @@ pragma solidity ^0.8.28;
 
 import {RebalanceTypes} from "../libraries/RebalanceTypes.sol";
 
+/// @notice Adapter-specific parameters for withdrawing liquidity from a venue.
+struct VenueWithdrawalParams {
+    uint256 venueId;
+    bytes params;
+}
+
 // ============================================
 // Oracle Interfaces
 // ============================================
@@ -87,7 +93,7 @@ interface IRedemptionVault {
     /// @notice Returns the vault owner used for redemption administration.
     function owner() external view returns (address);
 
-    /// @notice Returns the keeper permitted to activate queued redemptions.
+    /// @notice Returns the keeper authorized to process queued redemptions.
     function keeper() external view returns (address);
 
     /// @notice Returns the first underlying token.
@@ -121,7 +127,7 @@ interface IRedemptionVault {
         bytes calldata params
     ) external returns (uint256 requestAmount0, uint256 requestAmount1);
 
-    /// @notice Burns escrowed shares and transfers request-specific funded amounts to the receiver.
+    /// @notice Burns escrowed shares and pays the redemption proceeds to the receiver.
     function settleQueuedRedeem(
         uint256 shares,
         uint256 totalSharesSnapshot,
