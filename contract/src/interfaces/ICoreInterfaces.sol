@@ -118,6 +118,9 @@ interface IRedemptionVault {
     /// @notice Returns whether the requested shares require asynchronous settlement.
     function requiresQueuedRedeem(uint256 shares) external view returns (bool);
 
+    /// @notice Returns whether the vault is paused.
+    function paused() external view returns (bool);
+
     /// @notice Withdraws request-specific liquidity from one venue into the vault.
     function fundQueuedRedeemFromVenue(
         uint256 venueId,

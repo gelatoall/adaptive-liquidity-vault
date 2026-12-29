@@ -5,6 +5,7 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/utils/math/Math.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {IRedemptionVault, IRedemptionManager, VenueWithdrawalParams} from "../interfaces/ICoreInterfaces.sol";
 
 /// @title RedemptionManager
@@ -129,6 +130,12 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
         _;
     }
 
+    /// @dev Blocks new requests and settlement while the vault is paused.
+    modifier whenVaultNotPaused() {
+        if (vault.paused()) revert Pausable.EnforcedPause();
+        _;
+    }
+
     constructor(address _vault) {
         if (_vault == address(0)) revert ZeroAddress();
 
@@ -149,7 +156,7 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
         uint256 shares,
         address receiver,
         uint256 deadline
-    ) external nonReentrant returns (uint256 requestId) {
+    ) external whenVaultNotPaused nonReentrant returns (uint256 requestId) {
         address requestOwner = msg.sender;
 
         if (shares == 0) revert ZeroShares();
@@ -197,6 +204,7 @@ contract RedemptionManager is IRedemptionManager, ReentrancyGuard {
     )
         external
         onlyVaultOwnerOrKeeper
+        whenVaultNotPaused
         nonReentrant
         returns (uint256 amount0Out, uint256 amount1Out)
     {

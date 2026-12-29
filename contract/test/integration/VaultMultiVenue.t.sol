@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import "forge-std/Test.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import "../../src/vault/AdaptiveLPVault.sol";
 import "../../src/adapters/UniswapV2Adapter.sol";
 import "../../src/adapters/UniswapV3Adapter.sol";
@@ -342,6 +343,22 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         assertEq(token1.balanceOf(address(vault)), V2_AMOUNT1);
     }
 
+    /// @notice Pausing blocks new redemption requests.
+    function test_AsyncRedeem_RejectsNewRequestWhenPaused() public {
+        (uint256 shares,) = _seedV2AndV3();
+
+        pairV2.setReserves(uint112(V2_AMOUNT0), uint112(V2_AMOUNT1));
+
+        vault.pause();
+
+        vm.startPrank(alice);
+        vault.approve(address(redemptionManager), shares);
+
+        vm.expectRevert(Pausable.EnforcedPause.selector);
+        redemptionManager.requestRedeem(shares, alice, block.timestamp + 1 hours);
+        vm.stopPrank();
+    }
+
     /// @notice Rejects settlement attempts from unauthorized callers.
     function test_AsyncRedeem_RevertsForUnauthorizedCaller() public {
         VenueWithdrawalParams[] memory params = _emptyWithdrawalParams();
@@ -395,13 +412,38 @@ contract VaultMultiVenueIntegrationTest is Test, VaultTestHelper, VenueTestHelpe
         assertEq(vault.balanceOf(address(redemptionManager)), 2 ether);
     }
 
-    /// @notice Anyone can expire a pending request and return its shares.
+    /// @notice A paused vault blocks settlement but allows cancellation.
+    function test_AsyncRedeem_AllowsCancellationWhenPaused() public {
+        (uint256 shares,) = _seedV2AndV3();
+
+        pairV2.setReserves(uint112(V2_AMOUNT0), uint112(V2_AMOUNT1));
+
+        uint256 deadline = block.timestamp + 1 hours;
+        uint256 id = _queueRedeem(alice, bob, shares, deadline);
+
+        VenueWithdrawalParams[] memory params = _v2V3WithdrawalParams(deadline);
+
+        vault.pause();
+
+        vm.expectRevert(Pausable.EnforcedPause.selector);
+        redemptionManager.processNextRedeemRequest(params);
+
+        vm.prank(alice);
+        redemptionManager.cancelRedeemRequest(id);
+
+        assertEq(vault.balanceOf(alice), shares);
+        assertEq(redemptionManager.redeemQueueHead(), 0);
+    }
+
+    /// @notice Anyone can expire an overdue request even while paused.
     function test_AsyncRedeem_ExpiresPendingRequest() public {
         (uint256 shares,) = _seedV2AndV3();
 
         pairV2.setReserves(uint112(V2_AMOUNT0), uint112(V2_AMOUNT1));
         uint256 deadline = block.timestamp + 1 hours;
         uint256 id = _queueRedeem(alice, bob, shares, deadline);
+
+        vault.pause();
 
         vm.warp(deadline + 1);
 

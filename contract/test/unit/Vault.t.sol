@@ -558,29 +558,17 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
     }
 
     // redeem
-    /// @notice Verifies pausing does not block redemption while valuation prices remain valid.
-    function test_Redeem_WorksWhenPaused() public {
-        uint256 price0 = 1e18;
-        uint256 price1 = 5e14;
-        uint256 amount0 = 1e18;
-        uint256 amount1 = 2000e6;
-        oracle.setPrices(price0, price1);
+    /// @notice Pausing blocks synchronous redemption.
+    function test_Redeem_RevertsWhenPaused() public {
+        oracle.setPrices(1e18, 5e14);
 
-        uint256 shares = _mintAndDeposit(token0, token1, vault, alice, amount0, amount1);
-
-        uint256 totalSharesBefore = vault.totalSupply();
-        uint256 expectedAmount0Out = amount0 * shares / totalSharesBefore;
-        uint256 expectedAmount1Out = amount1 * shares / totalSharesBefore;
+        uint256 shares = _mintAndDeposit(token0, token1, vault, alice, 1 ether, 2000e6);
 
         vault.pause();
 
         vm.prank(alice);
-        (uint256 amount0Out, uint256 amount1Out) = vault.redeem(shares, alice, alice, 0, 0);
-
-        assertEq(amount0Out, expectedAmount0Out);
-        assertEq(amount1Out, expectedAmount1Out);
-        assertEq(vault.totalSupply(), vault.MINIMUM_LOCKED_SHARES());
-        assertEq(vault.balanceOf(alice), 0);
+        vm.expectRevert(Pausable.EnforcedPause.selector);
+        vault.redeem(shares, alice, alice, 0, 0);
     }
 
     /// @notice Redeem rejects stale valuation prices.
@@ -707,8 +695,8 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
         vault.redeem(shares, alice, alice, amount0 + 1, amount1);
     }
 
-    /// @notice Verifies an approved operator can redeem owner shares to a separate receiver while paused.
-    function test_Redeem_AllowsApprovedOperatorWhilePaused() public {
+    /// @notice An approved operator can redeem shares to a separate receiver.
+    function test_Redeem_AllowsApprovedOperator() public {
         uint256 price0 = 1e18;
         uint256 price1 = 5e14;
         uint256 amount0 = 1e18;
@@ -726,10 +714,6 @@ contract VaultTest is Test, TwapTestHelper, VaultTestHelper {
         uint256 totalSharesBefore = vault.totalSupply();
         uint256 expectedAmount0Out = amount0 * shares / totalSharesBefore;
         uint256 expectedAmount1Out = amount1 * shares / totalSharesBefore;
-
-        // Pausing blocks deposits and rebalances, but preserves approved exit paths.
-        vault.pause();
-        assertTrue(vault.paused());
 
         vm.prank(operator);
         (uint256 amount0Out, uint256 amount1Out) = vault.redeem(shares, bob, alice, 0, 0);
